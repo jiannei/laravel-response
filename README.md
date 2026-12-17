@@ -1,10 +1,12 @@
-<h1 align="center"> laravel-response </h1>
+<h1 align="center">laravel-response</h1>
 
-[简体中文](README.md) | [ENGLISH](README-EN.md)
+<p align="center">为 Laravel API 项目提供一个规范统一的响应数据格式。</p>
 
-> 为 Laravel API 项目提供一个规范统一的响应数据格式。
+<p align="center">
+  <a href="README.md">简体中文</a> | <a href="README-EN.md">English</a>
+</p>
 
-> **🎉 最新更新：现已支持 Laravel 13！** 支持 Laravel 5.5 ~ 13.x 全版本，PHP 7.0 ~ 8.5。
+<div align="center">
 
 ![Test](https://github.com/Jiannei/laravel-response/workflows/Test/badge.svg)
 [![Pest](https://img.shields.io/badge/Tests-Pest-green?style=flat)](https://pestphp.com)
@@ -16,127 +18,160 @@
 [![Monthly Downloads](https://poser.pugx.org/jiannei/laravel-response/d/monthly)](https://packagist.org/packages/jiannei/laravel-response)
 [![License](https://poser.pugx.org/jiannei/laravel-response/license)](https://packagist.org/packages/jiannei/laravel-response)
 
-## 社区讨论文章
+</div>
 
-- [是时候使用 Lumen 8 + API Resource 开发项目了！](https://learnku.com/articles/45311)
-- [教你更优雅地写 API 之「路由设计」](https://learnku.com/articles/45526)
-- [教你更优雅地写 API 之「规范响应数据」](https://learnku.com/articles/52784)
-- [教你更优雅地写 API 之「枚举使用」](https://learnku.com/articles/53015)
-- [教你更优雅地写 API 之「记录日志」](https://learnku.com/articles/53669)
-- [教你更优雅地写 API 之「灵活地任务调度」](https://learnku.com/articles/58403)
+> **🎉 现已支持 Laravel 13！** 支持 Laravel 5.5 ~ 13.x，PHP 7.0 ~ 8.5（当前分支要求见下方版本说明）。
 
-## 介绍
+## 简介
 
-`laravel-response` 主要用来统一 API 开发过程中「成功」、「失败」以及「异常」情况下的响应数据格式。
+`laravel-response` 用于统一 API 开发过程中「成功」「失败」「异常」三种情况的响应数据格式。
 
-实现过程简单，在原有的 `\Illuminate\Http\JsonResponse`进行封装，使用时不需要有额外的心理负担。
+它在 Laravel 原生 `\Illuminate\Http\JsonResponse` 之上做了轻量封装，使用时没有额外的心理负担：既可以返回易于理解的 HTTP 状态码，也可以通过 `ResponseEnum` 定义描述性的业务操作码。
 
-遵循一定的规范，返回易于理解的 HTTP 状态码，并支持定义 `ResponseEnum` 来满足不同场景下返回描述性的业务操作码。
+## 目录
 
-## 概览
+- [快速开始](#快速开始)
+- [特性](#特性)
+- [响应格式](#响应格式)
+- [安装与版本](#安装与版本)
+- [配置](#配置)
+- [使用](#使用)
+  - [成功响应](#成功响应)
+  - [快捷方法](#快捷方法)
+  - [失败响应](#失败响应)
+  - [异常响应](#异常响应)
+  - [自定义业务码](#自定义业务码)
+  - [本地化业务码描述](#本地化业务码描述)
+- [相关链接](#相关链接)
+- [赞助与鸣谢](#赞助与鸣谢)
+- [协议](#协议)
 
-- 统一的数据响应格式，固定包含：`code`、`status`、`data`、`message`、`error` (响应格式设计源于：[RESTful服务最佳实践](https://www.cnblogs.com/jaxu/p/7908111.html#a_8_2) )
-- 你可以继续链式调用 `JsonResponse` 类中的所有 public 方法，比如 `Response::success()->header('X-foo','bar');`
-- 合理地返回 Http 状态码，默认为 restful 严格模式，可以配置异常时返回 200 http 状态码（多数项目会这样使用）
-- 支持格式化 Laravel 的 `Api Resource`、`Api  Resource Collection`、`Paginator`（简单分页）、`LengthAwarePaginator`（普通分页）、`Eloquent\Model`、`Eloquent\Collection`，以及简单的 `array` 和 `string`等格式数据返回
-- 根据 debug 开关，合理返回异常信息、验证异常信息等
-- 支持修改 Laravel 特地异常的状态码或提示信息，比如将 `No query results for model` 的异常提示修改成 `数据未找到`
-- 支持配置返回字段是否显示，以及为她们设置别名，比如，将 `message` 别名设置为 `msg`，或者 分页数据第二层的 `data` 改成 `list`(res.data.data -> res.data.list)
-- 分页数据格式化后的结果与使用 `league/fractal` （DingoApi 使用该扩展进行数据转换）的 transformer 转换后的格式保持一致，也就是说，可以顺滑地从 Laravel Api Resource 切换到 `league/fractal`
-- 内置 Http 标准状态码支持，同时支持扩展 ResponseEnum 来根据不同业务模块定义响应码(可选，需要安装 `jiannei/laravel-enum`)
-- 响应码 code 对应描述信息 message 支持本地化，支持配置多语言(可选，需要安装 `jiannei/laravel-enum`)
+## 快速开始
 
+**环境要求**：PHP `^8.2`，Laravel `^12.74` 或 `^13.44.1`（历史版本见[安装与版本](#安装与版本)）。
 
-## 安装
+```shell
+# 1. 安装扩展包（Laravel 13 使用 ^7.0，Laravel 12 使用 ^6.0）
+composer require jiannei/laravel-response "^7.0" -vvv
 
-支持 Laravel 5.5.* ~ Laravel 13.* 版本，自定义业务操作码部分依赖于  [jiannei/laravel-enum](https://github.com/Jiannei/laravel-enum)，需要先进行安装。
+# 2. 发布配置文件（可选，需要自定义字段或异常规则时）
+php artisan vendor:publish --provider="Jiannei\Response\Laravel\Providers\LaravelServiceProvider"
+```
+
+如需自定义业务码与多语言描述，再安装 `jiannei/laravel-enum`：
+
+```shell
+composer require jiannei/laravel-enum "^4.0" -vvv
+```
+
+Laravel 11+ 已内置更好的异常处理机制，可跳过异常处理配置；Laravel 5.5 ~ 10 需在 `app/Exceptions/Handler.php` 中使用 `ExceptionTrait`（见[配置](#配置)）。
+
+```php
+use Jiannei\Response\Laravel\Support\Facades\Response;
+
+return Response::success(['name' => 'Jiannei']);
+```
+
+## 特性
+
+- **统一响应格式**：固定包含 `code`、`status`、`message`、`data`，以及仅在开发环境（`APP_DEBUG=true`）默认返回的 `error` 字段（格式设计参考：[RESTful 服务最佳实践](https://www.cnblogs.com/jaxu/p/7908111.html#a_8_2)）。
+- **完全兼容 JsonResponse**：可继续链式调用 `JsonResponse` 的所有 public 方法，例如 `Response::success()->header('X-foo', 'bar')`。
+- **合理的 HTTP 状态码**：默认使用 RESTful 严格模式，也可配置异常时统一返回 200（多数项目的做法）。
+- **支持多种数据类型**：格式化 Laravel 的 `Api Resource`、`Api Resource Collection`、`Paginator`（简单分页）、`LengthAwarePaginator`（普通分页）、`Eloquent\Model`、`Eloquent\Collection`，以及普通 `array`、`string` 等。
+- **完善的异常处理**：根据 debug 开关返回异常信息、验证异常信息，并支持修改特定异常的 HTTP 状态码或提示信息（如将 `No query results for model` 改为 `数据未找到`）。
+- **灵活的字段配置**：可控制字段显隐及别名，例如将 `message` 改为 `msg`，或将分页数据内层 `data` 改为 `list`（`res.data.data` → `res.data.list`）。
+- **与 `league/fractal` 格式一致**：分页数据格式化结果与 `league/fractal` transformer（DingoApi 使用该扩展）保持一致，便于平滑迁移。
+- **业务码与本地化（可选）**：内置 HTTP 标准状态码，同时支持通过 `ResponseEnum` 扩展业务响应码，并支持多语言描述（需安装 `jiannei/laravel-enum`）。
+
+## 响应格式
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `status` | string | 响应状态：`success`、`fail` 或 `error` |
+| `code` | int | 响应码：标准 HTTP 状态码或自定义业务码 |
+| `message` | string | 响应描述，支持多语言 |
+| `data` | mixed | 业务数据，无数据时为空对象 `{}` |
+| `error` | mixed | 错误详情，默认仅在 `APP_DEBUG=true` 时返回 |
+
+## 安装与版本
+
+自定义业务操作码部分依赖 [jiannei/laravel-enum](https://github.com/Jiannei/laravel-enum)，需要时请先安装。
 
 > **当前开发分支要求 Laravel ≥ 12.74 或 ≥ 13.44.1**（Laravel 11 已 EOL，请使用对应历史版本）。
 
-| laravel 版本 | response 版本 | enum 版本 | PHP 版本要求 |
-|------------|-------------|---------|------------|
-| 5.5.*      | ~1.8        | ~1.4    | ^7.0       |
-| 6.*        | ^2.0        | ~1.4    | ^7.2       |
-| 7.*        | ^3.0        | ^2.0    | ^7.2.5     |
-| 8.*        | ^4.0        | ^3.0    | ^7.3       |
-| 9.* - 10.* | ^5.0        | ^3.0    | ^8.0       |
-| 11.*       | ^6.0        | ^4.0    | ^8.2       |
-| 12.*       | ^6.0        | ^4.0    | ^8.2       |
-| 13.*       | ^7.0        | ^4.0    | ^8.3       |
+| Laravel 版本 | response 版本 | enum 版本 | PHP 版本要求 |
+| --- | --- | --- | --- |
+| 5.5.* | ~1.8 | ~1.4 | ^7.0 |
+| 6.* | ^2.0 | ~1.4 | ^7.2 |
+| 7.* | ^3.0 | ^2.0 | ^7.2.5 |
+| 8.* | ^4.0 | ^3.0 | ^7.3 |
+| 9.* - 10.* | ^5.0 | ^3.0 | ^8.0 |
+| 11.* | ^6.0 | ^4.0 | ^8.2 |
+| 12.* | ^6.0 | ^4.0 | ^8.2 |
+| 13.* | ^7.0 | ^4.0 | ^8.3 |
 
-> **📝 版本说明：**
-> - Laravel 11+ 版本内置了更好的异常处理机制，可以省略手动配置异常处理步骤
-> - Lumen 已停止维护，本包不再提供 Lumen 适配器
-> - 推荐使用最新版本以获得更好的性能和安全性
+<details>
+<summary>按 Laravel 版本查看安装命令</summary>
 
 ```shell
-# laravel 5.5
-
+# Laravel 5.5
 composer require jiannei/laravel-response "~1.8" -vvv
 composer require jiannei/laravel-enum "~1.4" -vvv # 可选
 
-# laravel 6.x
-
+# Laravel 6.x
 composer require jiannei/laravel-response "^2.0" -vvv
 composer require jiannei/laravel-enum "~1.4" -vvv # 可选
 
-# laravel 7.x
-
+# Laravel 7.x
 composer require jiannei/laravel-response "^3.0" -vvv
 composer require jiannei/laravel-enum "^2.0" -vvv # 可选
 
-# laravel 8.x
-
+# Laravel 8.x
 composer require jiannei/laravel-response "^4.0" -vvv
 composer require jiannei/laravel-enum "^3.0" -vvv # 可选
 
-# laravel 9.x - 10.x
-
+# Laravel 9.x - 10.x
 composer require jiannei/laravel-response "^5.0" -vvv
 composer require jiannei/laravel-enum "^3.0" -vvv # 可选
 
-# laravel 11.x
-
+# Laravel 11.x - 12.x
 composer require jiannei/laravel-response "^6.0" -vvv
 composer require jiannei/laravel-enum "^4.0" -vvv # 可选
 
-# laravel 12.x
-
-composer require jiannei/laravel-response "^6.0" -vvv
-composer require jiannei/laravel-enum "^4.0" -vvv # 可选
-
-# laravel 13.x
-
+# Laravel 13.x
 composer require jiannei/laravel-response "^7.0" -vvv
 composer require jiannei/laravel-enum "^4.0" -vvv # 可选
 ```
 
+</details>
+
+> **版本说明**
+> - Laravel 11+ 内置了更好的异常处理机制，可省略手动配置异常处理的步骤。
+> - Lumen 已停止维护，本包不再提供 Lumen 适配器。
+> - 推荐使用最新版本以获得更好的性能与安全性。
+
 ## 配置
 
-### Laravel
-
-- 发布配置文件
+### 发布配置文件
 
 ```shell
-$ php artisan vendor:publish --provider="Jiannei\Response\Laravel\Providers\LaravelServiceProvider"
+php artisan vendor:publish --provider="Jiannei\Response\Laravel\Providers\LaravelServiceProvider"
 ```
 
-- 格式化异常响应（Laravel 11+ 可省略这一步）
+### 格式化异常响应（Laravel 11+ 可省略）
 
+引入 `ExceptionTrait` 后，API 请求产生的异常都会被格式化为统一响应。要求请求头包含 `Accept: application/json`（`/json` 或 `+json`），或是带有 `X-Requested-With: XMLHttpRequest` 的 AJAX 请求。
 
 ```php
-// app/Exceptions/Handler.php
-// 引入以后对于 API 请求产生的异常都会进行格式化数据返回
-// 要求请求头 header 中包含 /json 或 +json，如：Accept:application/json
-// 或者是 ajax 请求，header 中包含 X-Requested-With：XMLHttpRequest;
-
 <?php
+
+// app/Exceptions/Handler.php
 
 namespace App\Exceptions;
 
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
-use Throwable;
 use Jiannei\Response\Laravel\Support\Traits\ExceptionTrait;
+use Throwable;
 
 class Handler extends ExceptionHandler
 {
@@ -145,27 +180,76 @@ class Handler extends ExceptionHandler
 }
 ```
 
-- 可选配置项
+### 配置项一览
 
-  - `error_code`：失败响应统一覆盖 HTTP 状态码（`false` 不覆盖 / `200` / `500`）。
-  - `encoding_options`：JSON 编码选项，默认 `JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES`；异常规则中的 `options` 可单独覆盖。
-  - `exception`：按异常类全名（FQCN）配置 `code/message/error/header/options`，设为 `false` 时回退 Laravel 默认处理。
-  - `format.class`：自定义格式化类，必须继承 `Jiannei\Response\Laravel\Support\Format`，构造器接收配置数组。
+| 配置键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `error_code` | `false` | 失败响应统一覆盖 HTTP 状态码：`false` 不覆盖（返回 404/401/500 等真实状态码）、`200` 全部返回 200、`500` 全部返回 500 |
+| `encoding_options` | `JSON_UNESCAPED_UNICODE \| JSON_UNESCAPED_SLASHES` | 全局 JSON 编码选项；异常规则中的 `options` 可单独覆盖 |
+| `locale` | `'enums'` | 多语言文件命名空间，对应 `lang/{locale}/enums.php` |
+| `exception` | 见下方说明 | 按异常类全名（FQCN）配置 `code` / `message` / `error` / `header` / `options`；设为 `false` 时回退 Laravel 默认处理 |
+| `format.class` | `Format::class` | 自定义格式化类，必须继承 `Jiannei\Response\Laravel\Support\Format`，构造器接收配置数组 |
+| `format.config.{key}.alias` | 字段原名 | 字段别名，如将 `message` 改为 `msg`、`data.data` 改为 `list` |
+| `format.config.{key}.show` | `true` | 是否输出该字段；`error.show` 默认跟随 `APP_DEBUG`（开发环境返回，生产环境不输出） |
+
+> 已发布过配置的项目，如需 `error` 字段自动跟随 `APP_DEBUG`，请手动将 `format.config.error.show` 改为 `(bool) env('APP_DEBUG', false)`。
+
+默认的 `exception` 规则：
+
+```php
+'exception' => [
+    ValidationException::class => [
+        'code' => 422,
+    ],
+    AuthenticationException::class => [
+    ],
+    NotFoundHttpException::class => [
+        'message' => '',
+    ],
+    ModelNotFoundException::class => [
+        'message' => '',
+    ],
+],
+```
+
+自定义异常规则示例：
+
+```php
+'exception' => [
+    \Illuminate\Database\Eloquent\ModelNotFoundException::class => [
+        'code' => 404,
+        'message' => '数据未找到',
+    ],
+    \Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class => false, // 回退 Laravel 默认处理
+],
+```
+
+自定义字段别名与显隐：
+
+```php
+'format' => [
+    'config' => [
+        'message' => ['alias' => 'msg', 'show' => true],
+        'data.data' => ['alias' => 'list', 'show' => true],
+        'error' => ['alias' => 'error', 'show' => (bool) env('APP_DEBUG', false)],
+    ],
+],
+```
 
 ## 使用
 
-扩展包本身提供了丰富的单元测试用例[tests](https://github.com/Jiannei/laravel-response/tree/main/tests) ，也可以通过查看测试用例来解锁使用方法。
+扩展包内置了完整的单元测试用例，也可以直接查阅 [tests](https://github.com/Jiannei/laravel-response/tree/main/tests) 了解各种用法；或参考模板项目 [laravel-api-starter](https://github.com/Jiannei/laravel-api-starter)。
 
-或者查看相应的模板项目:
-
-- [laravel-api-starter](https://github.com/Jiannei/laravel-api-starter)
+> 以下响应示例均在开发环境（`APP_DEBUG=true`）下输出，因此包含 `error` 字段；生产环境默认不返回该字段。
 
 ### 成功响应
 
 #### 示例代码
 
 ```php
-<?php
+use Jiannei\Response\Laravel\Support\Facades\Response;
+
+// 全部数据
 public function index()
 {
     $users = User::all();
@@ -173,6 +257,7 @@ public function index()
     return Response::success(new UserCollection($users));
 }
 
+// 普通分页
 public function paginate()
 {
     $users = User::paginate(5);
@@ -180,6 +265,7 @@ public function paginate()
     return Response::success(new UserCollection($users));
 }
 
+// 简单分页
 public function simplePaginate()
 {
     $users = User::simplePaginate(5);
@@ -187,6 +273,7 @@ public function simplePaginate()
     return Response::success(new UserCollection($users));
 }
 
+// 单条数据
 public function item()
 {
     $user = User::first();
@@ -194,18 +281,17 @@ public function item()
     return Response::success(new UserResource($user));
 }
 
+// 普通数组 + 自定义业务码
 public function array()
 {
     return Response::success([
-        'name' => 'Jiannel',
-        'email' => 'longjian.huang@foxmail.com'
-    ],'', ResponseEnum::SERVICE_REGISTER_SUCCESS);
+        'name' => 'Jiannei',
+        'email' => 'longjian.huang@foxmail.com',
+    ], '', ResponseEnum::SERVICE_REGISTER_SUCCESS);
 }
 ```
 
 #### 返回全部数据
-
-支持自定义内层 data 字段名称，比如 rows、list
 
 ```json
 {
@@ -221,10 +307,6 @@ public function array()
             {
                 "nickname": "Jermain D'Amore",
                 "email": "reanna.marks@example.com"
-            },
-            {
-                "nickname": "Erich Moore",
-                "email": "ernestine.koch@example.org"
             }
         ]
     },
@@ -232,9 +314,9 @@ public function array()
 }
 ```
 
-#### 分页数据
+#### 返回分页数据
 
-支持自定义内层 data 字段名称，比如 rows、list
+普通分页在 `meta.pagination` 中包含 `total` 与 `total_pages`；简单分页只有 `count`、`per_page`、`current_page` 与 `links`。
 
 ```json
 {
@@ -250,23 +332,11 @@ public function array()
             {
                 "nickname": "Jermain D'Amore",
                 "email": "reanna.marks@example.com"
-            },
-            {
-                "nickname": "Erich Moore",
-                "email": "ernestine.koch@example.org"
-            },
-            {
-                "nickname": "Eva Quitzon",
-                "email": "rgottlieb@example.net"
-            },
-            {
-                "nickname": "Miss Gail Mitchell",
-                "email": "kassandra.lueilwitz@example.net"
             }
         ],
         "meta": {
             "pagination": {
-                "count": 5,
+                "count": 2,
                 "per_page": 5,
                 "current_page": 1,
                 "total": 12,
@@ -282,9 +352,8 @@ public function array()
 }
 ```
 
-#### 返回简单分页数据
-
-支持自定义内层 data 字段名称，比如 rows、list
+<details>
+<summary>查看简单分页（simplePaginate）返回示例</summary>
 
 ```json
 {
@@ -300,23 +369,11 @@ public function array()
             {
                 "nickname": "Jermain D'Amore",
                 "email": "reanna.marks@example.com"
-            },
-            {
-                "nickname": "Erich Moore",
-                "email": "ernestine.koch@example.org"
-            },
-            {
-                "nickname": "Eva Quitzon",
-                "email": "rgottlieb@example.net"
-            },
-            {
-                "nickname": "Miss Gail Mitchell",
-                "email": "kassandra.lueilwitz@example.net"
             }
         ],
         "meta": {
             "pagination": {
-                "count": 5,
+                "count": 2,
                 "per_page": 5,
                 "current_page": 1,
                 "links": {
@@ -329,6 +386,10 @@ public function array()
     "error": {}
 }
 ```
+
+</details>
+
+> 分页与列表内层的 `data` 字段支持自定义名称，例如 `rows`、`list`：将 `format.config.data.data.alias` 设为 `list`，即可得到 `res.data.list`。
 
 #### 返回单条数据
 
@@ -345,15 +406,30 @@ public function array()
 }
 ```
 
-#### 其他快捷方法
+### 快捷方法
 
-```php
-Response::ok();// 无需返回 data，只返回 message 情形的快捷方法
-Response::localize(200101);// 无需返回 data，message 根据响应码配置返回的快捷方法
-Response::accepted();
-Response::created();
-Response::noContent(); // 返回 204 且响应体为空
-```
+**成功类**
+
+| 方法 | HTTP 状态码 | 说明 |
+| --- | --- | --- |
+| `Response::success($data, $message, $code)` | 200 | 通用成功响应 |
+| `Response::ok($message, $code)` | 200 | 无需返回 `data`，只返回 `message` |
+| `Response::localize($code)` | 200 | 无需指定 `data` 与 `message`，根据响应码从语言包读取描述 |
+| `Response::created($data, $message, $location)` | 201 | 创建成功，可选返回 `Location` 响应头 |
+| `Response::accepted($data, $message, $location)` | 202 | 已接受请求，可选返回 `Location` 响应头 |
+| `Response::noContent()` | 204 | 返回空响应体 |
+
+**失败类**
+
+| 方法 | HTTP 状态码 | 说明 |
+| --- | --- | --- |
+| `Response::fail($message, $code, $errors)` | 500 | 通用失败响应，可自定义 `message`、业务码与错误详情 |
+| `Response::errorBadRequest($message)` | 400 | 错误请求 |
+| `Response::errorUnauthorized($message)` | 401 | 未授权 |
+| `Response::errorForbidden($message)` | 403 | 禁止访问 |
+| `Response::errorNotFound($message)` | 404 | 资源不存在 |
+| `Response::errorMethodNotAllowed($message)` | 405 | 请求方法不允许 |
+| `Response::errorInternal($message)` | 500 | 服务器内部错误 |
 
 ### 失败响应
 
@@ -366,7 +442,7 @@ public function fail()
 }
 ```
 
-- 未配置多语言响应描述
+未配置多语言响应描述时：
 
 ```json
 {
@@ -378,7 +454,7 @@ public function fail()
 }
 ```
 
-- 配置多语言描述
+配置多语言描述后：
 
 ```json
 {
@@ -399,8 +475,6 @@ public function fail()
 }
 ```
 
-返回数据
-
 ```json
 {
     "status": "fail",
@@ -416,11 +490,9 @@ public function fail()
 ```php
 public function fail()
 {
-    return Response::fail('',ResponseEnum::SERVICE_LOGIN_ERROR);
+    return Response::fail('', ResponseEnum::SERVICE_LOGIN_ERROR);
 }
 ```
-
-返回数据
 
 ```json
 {
@@ -430,17 +502,6 @@ public function fail()
     "data": {},
     "error": {}
 }
-```
-
-#### 其他快捷方法
-
-```php
-Response::errorBadRequest();
-Response::errorUnauthorized();
-Response::errorForbidden();
-Response::errorNotFound();
-Response::errorMethodNotAllowed();
-Response::errorInternal();
 ```
 
 ### 异常响应
@@ -463,13 +524,13 @@ Response::errorInternal();
 
 #### Controller 以外抛出异常
 
-可以使用 abort 辅助函数抛出 HttpException 异常
+可以使用 `abort` 辅助函数抛出 `HttpException`：
 
 ```php
-abort(500102,'登录失败');
+abort(500102, '登录失败');
+```
 
-// 返回数据
-
+```json
 {
     "status": "fail",
     "code": 500102,
@@ -481,7 +542,7 @@ abort(500102,'登录失败');
 
 #### 其他异常
 
-开启 debug（`APP_DEBUG=true`）
+开启 debug（`APP_DEBUG=true`）：
 
 ```json
 {
@@ -501,28 +562,20 @@ abort(500102,'登录失败');
                 "function": "handleMatchedRoute",
                 "class": "Illuminate\\Routing\\AbstractRouteCollection",
                 "type": "->"
-            },
-            {
-                "file": "/home/vagrant/code/laravel-api-starter/vendor/laravel/framework/src/Illuminate/Routing/Router.php",
-                "line": 646,
-                "function": "match",
-                "class": "Illuminate\\Routing\\RouteCollection",
-                "type": "->"
             }
         ]
     }
 }
 ```
 
-关闭 debug
+关闭 debug（`APP_DEBUG=false`，默认不返回 `error` 字段）：
 
 ```json
 {
     "status": "error",
     "code": 404,
     "message": "Http not found",
-    "data": {},
-    "error": {}
+    "data": {}
 }
 ```
 
@@ -530,6 +583,7 @@ abort(500102,'登录失败');
 
 ```php
 <?php
+
 namespace App\Enums;
 
 use Jiannei\Enum\Laravel\Support\Traits\EnumEnhance;
@@ -538,13 +592,13 @@ enum ResponseEnum: int
 {
     use EnumEnhance;
 
-    // 业务操作正确码：1xx、2xx、3xx 开头，后拼接 3 位
-    // 200 + 001 => 200001，也就是有 001 ~ 999 个编号可以用来表示业务成功的情况，当然你可以根据实际需求继续增加位数，但必须要求是 200 开头
-    // 举个栗子：你可以定义 001 ~ 099 表示系统状态；100 ~ 199 表示授权业务；200 ~ 299 表示用户业务...
+    // 成功码：以 1xx、2xx、3xx 开头，后拼接 3 位
+    // 例如 200 + 001 => 200001，可表示 001 ~ 999 种成功场景
+    // 也可按业务划分：001 ~ 099 系统状态，100 ~ 199 授权业务，200 ~ 299 用户业务...
     case SERVICE_REGISTER_SUCCESS = 200101;
     case SERVICE_LOGIN_SUCCESS = 200102;
 
-    // 业务操作错误码（外部服务或内部服务调用...）
+    // 业务操作错误码
     case SERVICE_REGISTER_ERROR = 500101;
     case SERVICE_LOGIN_ERROR = 500102;
 
@@ -553,7 +607,7 @@ enum ResponseEnum: int
     case CLIENT_CREATED_ERROR = 400002;
     case CLIENT_DELETED_ERROR = 400003;
 
-    // 服务端操作错误码：500 ~ 599 开头，后拼接 3 位
+    // 服务端错误码：500 ~ 599 开头，后拼接 3 位
     case SYSTEM_ERROR = 500001;
     case SYSTEM_UNAVAILABLE = 500002;
     case SYSTEM_CACHE_CONFIG_ERROR = 500003;
@@ -566,8 +620,10 @@ enum ResponseEnum: int
 
 ```php
 <?php
+
 // lang/zh_CN/enums.php
-use App\Repositories\Enums\ResponseEnum;
+
+use App\Enums\ResponseEnum;
 use Jiannei\Enum\Laravel\Support\Enums\HttpStatusCode;
 
 return [
@@ -581,7 +637,7 @@ return [
         ResponseEnum::SERVICE_REGISTER_SUCCESS->value => '注册成功',
         ResponseEnum::SERVICE_LOGIN_SUCCESS->value => '登录成功',
 
-        // 业务操作失败：授权业务
+        // 业务操作失败
         ResponseEnum::SERVICE_REGISTER_ERROR->value => '注册失败',
         ResponseEnum::SERVICE_LOGIN_ERROR->value => '登录失败',
 
@@ -597,17 +653,51 @@ return [
         ResponseEnum::SYSTEM_CACHE_MISSED_ERROR->value => '缓存未命中',
         ResponseEnum::SYSTEM_CONFIG_ERROR->value => '系统配置错误',
     ],
-    ],
 ];
 ```
 
-## 由 JetBrains 赞助
+## 相关链接
 
-非常感谢 Jetbrains 为我提供的 IDE 开源许可，让我完成此项目和其他开源项目上的开发工作。
+- [laravel-api-starter 模板项目](https://github.com/Jiannei/laravel-api-starter)
+- [jiannei/laravel-enum](https://github.com/Jiannei/laravel-enum)
+
+### 社区讨论文章
+
+- [是时候使用 Lumen 8 + API Resource 开发项目了！](https://learnku.com/articles/45311)
+- [教你更优雅地写 API 之「路由设计」](https://learnku.com/articles/45526)
+- [教你更优雅地写 API 之「规范响应数据」](https://learnku.com/articles/52784)
+- [教你更优雅地写 API 之「枚举使用」](https://learnku.com/articles/53015)
+- [教你更优雅地写 API 之「记录日志」](https://learnku.com/articles/53669)
+- [教你更优雅地写 API 之「灵活地任务调度」](https://learnku.com/articles/58403)
+
+## 赞助与鸣谢
+
+非常感谢 JetBrains 为我提供的 IDE 开源许可，让我完成此项目和其他开源项目上的开发工作。
 
 [![](https://resources.jetbrains.com/storage/products/company/brand/logos/jb_beam.svg)](https://www.jetbrains.com/?from=https://github.com/jiannei)
 
-## Stargazers over time
+### Contributors ✨
+
+Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/docs/en/emoji-key)):
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/vanthao03596"><img src="https://avatars.githubusercontent.com/u/34786441?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Pham Thao</b></sub></a><br /><a href="#design-vanthao03596" title="Design">🎨</a></td>
+    <td align="center"><a href="https://www.guanguans.cn"><img src="https://avatars.githubusercontent.com/u/22309277?v=4?s=100" width="100px;" alt=""/><br /><sub><b>guanguans</b></sub></a><br /><a href="https://github.com/jiannei/laravel-response/issues?q=author%3Aguanguans" title="Bug reports">🐛</a></td>
+  </tr>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
+This project follows the [all-contributors](https://github.com/all-contributors/all-contributors) specification. Contributions of any kind welcome!
+
+### Stargazers over time
 
 [![Stargazers over time](https://starchart.cc/jiannei/laravel-response.svg)](https://starchart.cc/jiannei/laravel-response)
 
