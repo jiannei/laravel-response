@@ -61,33 +61,33 @@ jobs:
                     - php: '8.2'
                       laravel: '11.*'
                       testbench: '^9.0'
-                      pest: '^3.11'
+                      pest: '^3.8'
                     - php: '8.3'
                       laravel: '11.*'
                       testbench: '^9.0'
-                      pest: '^3.11'
+                      pest: '^3.8'
                     - php: '8.4'
                       laravel: '11.*'
                       testbench: '^9.0'
-                      pest: '^3.11'
+                      pest: '^3.8'
                     # Laravel 12 (PHP 8.2 - 8.4)
                     - php: '8.2'
                       laravel: '12.*'
                       testbench: '^10.0'
-                      pest: '^3.11'
+                      pest: '^3.8'
                     - php: '8.3'
                       laravel: '12.*'
                       testbench: '^10.0'
-                      pest: '^3.11'
+                      pest: '^3.8'
                     - php: '8.4'
                       laravel: '12.*'
                       testbench: '^10.0'
-                      pest: '^3.11'
+                      pest: '^3.8'
                     # Laravel 13 (PHP 8.3+)
                     - php: '8.3'
                       laravel: '13.*'
                       testbench: '^11.0'
-                      pest: '^3.11'
+                      pest: '^3.8'
                     - php: '8.4'
                       laravel: '13.*'
                       testbench: '^11.0'
@@ -121,6 +121,11 @@ jobs:
                   php-version: ${{ matrix.php }}
                   extensions: curl, dom, fileinfo, filter, libxml, mbstring, pcntl, pdo, pdo_sqlite, sqlite3, zip
                   coverage: none
+
+            - name: Allow legacy framework versions
+              # Laravel 11 is EOL and blocked by Composer's advisory policy, but it
+              # is still part of the compatibility matrix.
+              run: composer config --no-interaction policy.advisories.block false
 
             - name: Install dependencies
               run: |

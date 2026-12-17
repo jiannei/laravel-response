@@ -28,10 +28,6 @@ trait ExceptionTrait
 {
     /**
      * Custom normal exception response.
-     *
-     * @param $request
-     * @param Throwable $e
-     * @return JsonResponse
      */
     protected function prepareJsonResponse($request, Throwable $e): JsonResponse
     {
@@ -50,10 +46,6 @@ trait ExceptionTrait
 
     /**
      * Custom failed validation response for Laravel.
-     *
-     * @param $request
-     * @param ValidationException $exception
-     * @return JsonResponse
      */
     protected function invalidJson($request, ValidationException $exception): JsonResponse
     {
@@ -66,10 +58,6 @@ trait ExceptionTrait
 
     /**
      * Custom failed authentication response for Laravel.
-     *
-     * @param $request
-     * @param AuthenticationException $exception
-     * @return RedirectResponse|JsonResponse|Response
      */
     protected function unauthenticated($request, AuthenticationException $exception): Response|JsonResponse|RedirectResponse
     {
