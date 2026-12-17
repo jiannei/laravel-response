@@ -51,6 +51,8 @@
 
 支持 Laravel 5.5.* ~ Laravel 13.* 版本，自定义业务操作码部分依赖于  [jiannei/laravel-enum](https://github.com/Jiannei/laravel-enum)，需要先进行安装。
 
+> **当前开发分支要求 Laravel ≥ 12.74 或 ≥ 13.44.1**（Laravel 11 已 EOL，请使用对应历史版本）。
+
 | laravel 版本 | response 版本 | enum 版本 | PHP 版本要求 |
 |------------|-------------|---------|------------|
 | 5.5.*      | ~1.8        | ~1.4    | ^7.0       |

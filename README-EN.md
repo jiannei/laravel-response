@@ -40,6 +40,8 @@ Follow certain specifications, return HTTP status codes that are easy to underst
 
 Support for Laravel 5.5.* ~ Laravel 13.*, the user-defined business operation code partially depends on [jiannei/laravel-enum](https://github.com/Jiannei/laravel-enum).
 
+> **The current development branch requires Laravel >= 12.74 or >= 13.44.1** (Laravel 11 is EOL; use a historical release instead).
+
 | laravel version | response version | enum version | PHP version |
 |------------| ----  |-------------|  ----  |------------|
 | 5.5.*      | ~1.8        | ~1.4    | ^7.0       |
