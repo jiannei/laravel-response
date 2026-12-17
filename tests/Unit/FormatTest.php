@@ -10,6 +10,7 @@
  */
 
 use Illuminate\Pagination\LengthAwarePaginator;
+use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 
@@ -54,6 +55,23 @@ test('empty error is encoded as an object', function () {
 
     expect($response->getData(true)['error'])->toEqual([])
         ->and($response->getContent())->toContain('"error":{}');
+});
+
+test('error field is visible in debug mode by default', function () {
+    expect(config('response.format.config.error.show'))->toBeTrue();
+});
+
+test('error field is omitted when the error field is hidden', function () {
+    $this->useResponseConfig([
+        'format' => ['config' => ['error' => ['show' => false]]],
+    ]);
+
+    $success = Response::success();
+    $failure = Response::fail('Validation failed', 422, ['email' => ['The email field is required.']]);
+
+    expect($success->getData(true))->not->toHaveKey('error')
+        ->and($failure->getData(true))->not->toHaveKey('error')
+        ->and($failure->getContent())->not->toContain('"error":');
 });
 
 test('fields can be hidden and aliased', function () {

@@ -29,6 +29,24 @@ test('handler renders validation exceptions through the module', function () {
         ->assertJsonPath('error.email.0', 'The email field is required.');
 });
 
+test('handler omits error when the error field is hidden', function () {
+    $this->useResponseConfig([
+        'format' => ['config' => ['error' => ['show' => false]]],
+    ]);
+
+    Route::get('/validation-hidden', function () {
+        throw ValidationException::withMessages([
+            'email' => ['The email field is required.'],
+        ]);
+    });
+
+    $this->getJson('/validation-hidden')
+        ->assertStatus(422)
+        ->assertJsonPath('status', 'error')
+        ->assertJsonPath('message', 'The email field is required.')
+        ->assertJsonMissingPath('error');
+});
+
 test('handler renders authentication exceptions through the module', function () {
     Route::get('/auth', function () {
         throw new AuthenticationException('Login required.');

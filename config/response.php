@@ -61,7 +61,7 @@ return [
             'status' => ['alias' => 'status', 'show' => true],
             'code' => ['alias' => 'code', 'show' => true],
             'message' => ['alias' => 'message', 'show' => true],
-            'error' => ['alias' => 'error', 'show' => true],
+            'error' => ['alias' => 'error', 'show' => (bool) env('APP_DEBUG', false)],
             'data' => ['alias' => 'data', 'show' => true],
             'data.data' => ['alias' => 'data.data', 'show' => true], // e.g. data.rows, data.items, data.list
         ],
