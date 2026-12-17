@@ -132,6 +132,13 @@ class Handler extends ExceptionHandler
 }
 ```
 
+- Optional configuration
+
+  - `error_code`: override the HTTP status code for failed responses (`false` to keep it / `200` / `500`).
+  - `encoding_options`: JSON encoding options, defaults to `JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES`; each exception rule can override it with `options`.
+  - `exception`: per exception FQCN rules supporting `code/message/error/header/options`; set to `false` to fall back to Laravel's default handling.
+  - `format.class`: custom formatter class, must extend `Jiannei\Response\Laravel\Support\Format`; its constructor receives the configuration array.
+
 ## Usage
 
 The extension package itself provides rich unit test cases,you can unlock usage by viewing test cases [tests](https://github.com/Jiannei/laravel-response/tree/main/tests)
@@ -335,7 +342,7 @@ Response::ok();// There is no need to return data, but only message
 Response::localize(200101);// There is no need to return data, return message according to the response code
 Response::accepted();
 Response::created();
-Response::noContent();
+Response::noContent(); // returns 204 with an empty body
 ```
 
 ### Failure response

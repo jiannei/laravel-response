@@ -32,6 +32,9 @@ return [
 
     'error_code' => false,
 
+    // JSON encoding options used for every response. Exception rules can override this with `options`.
+    'encoding_options' => JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+
     // lang/zh_CN/enums.php
     'locale' => 'enums', // enums.\Jiannei\Enum\Laravel\Support\Enums\HttpStatusCode::class
 

@@ -20,13 +20,16 @@ class SetAcceptHeader
     /**
      * Handle an incoming request.
      *
-     * @param  \Closure(\Illuminate\Http\Request): mixed  $next
+     * @param  Closure(Request): mixed  $next
      * @return mixed
      */
     public function handle(Request $request, Closure $next, string $type = 'json')
     {
-        Str::contains($request->header('Accept') ?? '', $contentType = "application/$type") or
-        $request->headers->set('Accept', $contentType);
+        $accept = $request->header('Accept') ?? '';
+
+        if (! Str::contains($accept, ['application/'.$type, '+'.$type])) {
+            $request->headers->set('Accept', 'application/'.$type);
+        }
 
         return $next($request);
     }

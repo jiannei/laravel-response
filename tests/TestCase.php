@@ -13,7 +13,7 @@ namespace Jiannei\Response\Laravel\Tests;
 
 use Illuminate\Contracts\Config\Repository;
 use Jiannei\Response\Laravel\Providers\LaravelServiceProvider;
-use Jiannei\Response\Laravel\Support\Config\ResponseConfig;
+use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 
 abstract class TestCase extends \Orchestra\Testbench\TestCase
@@ -66,10 +66,11 @@ abstract class TestCase extends \Orchestra\Testbench\TestCase
      */
     protected function useResponseConfig(array $overrides = []): void
     {
-        $config = $this->app->config->get('response', []);
+        $config = $this->app['config']->get('response', []);
         $config = is_array($config) ? $config : [];
         $config = array_replace_recursive($config, $overrides);
 
-        $this->app->instance(ResponseConfig::class, new ResponseConfig($config));
+        $this->app['config']->set('response', $config);
+        $this->app->forgetInstance(Format::class);
     }
 }

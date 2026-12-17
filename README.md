@@ -143,6 +143,13 @@ class Handler extends ExceptionHandler
 }
 ```
 
+- 可选配置项
+
+  - `error_code`：失败响应统一覆盖 HTTP 状态码（`false` 不覆盖 / `200` / `500`）。
+  - `encoding_options`：JSON 编码选项，默认 `JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES`；异常规则中的 `options` 可单独覆盖。
+  - `exception`：按异常类全名（FQCN）配置 `code/message/error/header/options`，设为 `false` 时回退 Laravel 默认处理。
+  - `format.class`：自定义格式化类，必须继承 `Jiannei\Response\Laravel\Support\Format`，构造器接收配置数组。
+
 ## 使用
 
 扩展包本身提供了丰富的单元测试用例[tests](https://github.com/Jiannei/laravel-response/tree/main/tests) ，也可以通过查看测试用例来解锁使用方法。
@@ -343,7 +350,7 @@ Response::ok();// 无需返回 data，只返回 message 情形的快捷方法
 Response::localize(200101);// 无需返回 data，message 根据响应码配置返回的快捷方法
 Response::accepted();
 Response::created();
-Response::noContent();
+Response::noContent(); // 返回 204 且响应体为空
 ```
 
 ### 失败响应

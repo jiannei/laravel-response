@@ -13,50 +13,57 @@ namespace Jiannei\Response\Laravel\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 class Etag
 {
     /**
      * Implement Etag support.
      *
-     * @param  \Illuminate\Http\Request  $request  the HTTP request
-     * @param  \Closure  $next  closure for the response
+     * @param  Closure  $next  closure for the response
      * @return mixed
      */
     public function handle(Request $request, Closure $next)
     {
-        // If this was not a get or head request, just return
-        if (! $request->isMethod('get') && ! $request->isMethod('head')) {
+        if (! $request->isMethodCacheable()) {
             return $next($request);
         }
 
-        // Get the initial method sent by client
+        // Force to get in order to receive the response content.
         $initialMethod = $request->method();
+        $request->setMethod('GET');
 
-        // Force to get in order to receive content
-        $request->setMethod('get');
+        try {
+            $response = $next($request);
+        } finally {
+            $request->setMethod($initialMethod);
+        }
 
-        // Get response
-        $response = $next($request);
+        if (! $response instanceof Response) {
+            return $response;
+        }
 
-        // Generate Etag
-        $etag = md5(json_encode($response->headers->get('origin')).$response->getContent());
+        $content = $response->getContent();
 
-        // Load the Etag sent by client
-        $requestEtag = str_replace('"', '', $request->getETags());
+        if ($content === false) {
+            return $response;
+        }
 
-        // Check to see if Etag has changed
-        if ($requestEtag && $requestEtag[0] == $etag) {
+        $etag = $response->headers->get('ETag');
+
+        if (! is_string($etag) || $etag === '') {
+            $etag = '"'.md5($content).'"';
+            $response->headers->set('ETag', $etag);
+        }
+
+        $normalize = static fn (string $tag): string => trim(str_replace(['W/', '"'], '', $tag));
+
+        $requestEtags = array_map($normalize, $request->getETags());
+
+        if (in_array($normalize($etag), $requestEtags, true)) {
             $response->setNotModified();
         }
 
-        // Set Etag
-        $response->setEtag($etag);
-
-        // Set back to original method
-        $request->setMethod($initialMethod); // set back to original method
-
-        // Send response
         return $response;
     }
 }

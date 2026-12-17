@@ -10,17 +10,16 @@
  */
 
 use Illuminate\Pagination\LengthAwarePaginator;
-use Jiannei\Response\Laravel\Support\Config\ResponseConfig;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 
 function formatWith(array $config = []): Format
 {
-    return new Format(new ResponseConfig(array_replace_recursive([
+    return new Format(array_replace_recursive([
         'locale' => 'enums.'.ResponseEnum::class,
         'error_code' => false,
         'format' => ['config' => []],
-    ], $config)));
+    ], $config));
 }
 
 test('make builds the response envelope', function () {
@@ -132,4 +131,53 @@ test('business code drives status and localized message', function () {
             'code' => 400001,
             'message' => '参数错误',
         ]);
+});
+
+test('non-2xx successful business codes fall back to http 200', function () {
+    $format = formatWith();
+
+    expect($format->make(code: 100001)->status())->toBe(200)
+        ->and($format->make(code: 300001)->status())->toBe(200)
+        ->and($format->make(code: 200102)->status())->toBe(200)
+        ->and($format->make(code: 422001)->status())->toBe(422);
+});
+
+test('pagination count reflects the current page items', function () {
+    $paginator = new LengthAwarePaginator([['id' => 16], ['id' => 17]], 40, 15, 2, ['path' => '/']);
+
+    $pagination = formatWith()->make($paginator)->getData(true)['data']['meta']['pagination'];
+
+    expect($pagination['count'])->toBe(2)
+        ->and($pagination['total'])->toBe(40)
+        ->and($pagination['current_page'])->toBe(2);
+});
+
+test('empty scalar data is encoded as an empty object', function () {
+    $format = formatWith();
+
+    foreach ([0, false, '', null] as $data) {
+        $response = $format->make($data, 'message');
+
+        expect($response->getContent())->toContain('"data":{}')
+            ->and($response->getData(true)['data'])->toBe([]);
+    }
+});
+
+test('plain objects stay objects in the data field', function () {
+    $response = formatWith()->make((object) ['a' => 1], 'message');
+
+    expect($response->getContent())->toContain('"data":{"a":1}');
+});
+
+test('missing localized message is an empty string', function () {
+    $response = formatWith()->make(code: 500);
+
+    expect($response->getData(true)['message'])->toBe('');
+});
+
+test('chinese messages are not unicode escaped', function () {
+    $response = formatWith()->make(message: '操作成功');
+
+    expect($response->getContent())->toContain('操作成功')
+        ->and($response->getContent())->not->toContain('\u64cd');
 });

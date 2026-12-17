@@ -15,8 +15,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Facade as IlluminateFacade;
 
 /**
- * @method static JsonResponse accepted(array<string, mixed> $data = [], string $message = '', string $location = '')
- * @method static JsonResponse created(array<string, mixed> $data = [], string $message = '', string $location = '')
+ * @method static JsonResponse accepted(mixed $data = [], string $message = '', string $location = '')
+ * @method static JsonResponse created(mixed $data = [], string $message = '', string $location = '')
  * @method static JsonResponse noContent(string $message = '')
  * @method static JsonResponse localize(int|\BackedEnum $code = 200)
  * @method static JsonResponse ok(string $message = '', int|\BackedEnum $code = 200)

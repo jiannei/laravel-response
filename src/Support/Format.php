@@ -23,13 +23,15 @@ use Illuminate\Pagination\CursorPaginator;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Traits\Macroable;
-use Jiannei\Response\Laravel\Support\Config\ResponseConfig;
 
 class Format
 {
     use Macroable;
 
-    public function __construct(protected ResponseConfig $config) {}
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    public function __construct(protected array $config = []) {}
 
     /**
      * Build a formatted JSON response.
@@ -53,7 +55,7 @@ class Format
             'error' => $this->formatError($error),
         ]);
 
-        return new JsonResponse($payload, $this->formatStatusCode($bizCode, $status));
+        return new JsonResponse($payload, $this->formatStatusCode($bizCode, $status), [], $this->encodingOptions());
     }
 
     /**
@@ -64,7 +66,9 @@ class Format
      */
     protected function paginator(AbstractPaginator|AbstractCursorPaginator|Paginator $resource): array
     {
-        $data = method_exists($resource, 'toArray') ? $resource->toArray()['data'] : $resource->items();
+        $data = $resource instanceof AbstractPaginator || $resource instanceof AbstractCursorPaginator
+            ? $resource->toArray()['data']
+            : $resource->items();
 
         return [
             'data' => $data,
@@ -81,7 +85,7 @@ class Format
     {
         return [
             'data' => $collection->resolve(),
-            'meta' => array_merge_recursive($this->formatMeta($collection->resource), $collection->with(request()), $collection->additional),
+            'meta' => array_replace_recursive($this->formatMeta($collection->resource), $collection->with(request()), $collection->additional),
         ];
     }
 
@@ -92,7 +96,7 @@ class Format
      */
     protected function jsonResource(JsonResource $resource): array
     {
-        return array_merge_recursive($resource->resolve(request()), $resource->with(request()), $resource->additional);
+        return array_replace_recursive($resource->resolve(request()), $resource->with(request()), $resource->additional);
     }
 
     /**
@@ -109,7 +113,8 @@ class Format
             $data instanceof AbstractCursorPaginator,
             $data instanceof Paginator => $this->paginator($data),
             $data instanceof Arrayable, (is_object($data) && method_exists($data, 'toArray')) => $data->toArray(),
-            empty($data) => (object) $data,
+            is_object($data) => $data,
+            empty($data) => (object) [],
             default => Arr::wrap($data),
         };
     }
@@ -117,16 +122,19 @@ class Format
     /**
      * Format return message.
      */
-    protected function formatMessage(int $code, string $message = ''): ?string
+    protected function formatMessage(int $code, string $message = ''): string
     {
         if ($message !== '') {
             return $message;
         }
 
-        $localizationKey = implode('.', [$this->config->locale(), $code]);
+        $locale = $this->config['locale'] ?? 'enums';
+        $locale = is_string($locale) && $locale !== '' ? $locale : 'enums';
+
+        $localizationKey = implode('.', [$locale, $code]);
         $localized = Lang::has($localizationKey) ? Lang::get($localizationKey) : null;
 
-        return is_string($localized) ? $localized : null;
+        return is_string($localized) ? $localized : '';
     }
 
     /**
@@ -155,17 +163,24 @@ class Format
      * Http status code.
      *
      * The configured error code only overrides failed responses; successful
-     * responses keep the first three digits of their business code.
+     * responses keep the first three digits of their business code when it is
+     * a valid 2xx status.
      */
     protected function formatStatusCode(int $bizCode, string $status): int
     {
-        $errorCode = $this->config->errorCodePolicy();
+        $errorCode = $this->config['error_code'] ?? false;
 
-        if ($errorCode !== false && $status !== 'success') {
+        if (is_int($errorCode) && $errorCode > 0 && $status !== 'success') {
             return (int) substr((string) $errorCode, 0, 3);
         }
 
-        return (int) substr((string) $bizCode, 0, 3);
+        $statusCode = (int) substr((string) $bizCode, 0, 3);
+
+        return match (true) {
+            $status === 'success' && ($statusCode < 200 || $statusCode > 299) => 200,
+            $status !== 'success' && ($statusCode < 400 || $statusCode > 599) => $status === 'error' ? 400 : 500,
+            default => $statusCode,
+        };
     }
 
     /**
@@ -186,7 +201,7 @@ class Format
             ],
             $collection instanceof LengthAwarePaginator => [
                 'pagination' => [
-                    'count' => $collection->lastItem(),
+                    'count' => count($collection->items()),
                     'per_page' => $collection->perPage(),
                     'current_page' => $collection->currentPage(),
                     'total' => $collection->total(),
@@ -199,7 +214,7 @@ class Format
             ],
             $collection instanceof Paginator => [
                 'pagination' => [
-                    'count' => $collection->lastItem(),
+                    'count' => count($collection->items()),
                     'per_page' => $collection->perPage(),
                     'current_page' => $collection->currentPage(),
                     'links' => array_filter([
@@ -234,7 +249,9 @@ class Format
      */
     protected function formatDataFields(array $data): array
     {
-        $fields = $this->config->fields();
+        $format = $this->config['format'] ?? [];
+        $fields = is_array($format) ? ($format['config'] ?? []) : [];
+        $fields = is_array($fields) ? $fields : [];
 
         uksort($fields, static function ($a, $b): int {
             return substr_count((string) $b, '.') <=> substr_count((string) $a, '.');
@@ -261,5 +278,15 @@ class Format
         }
 
         return $data;
+    }
+
+    /**
+     * Resolve the JSON encoding options used for responses.
+     */
+    protected function encodingOptions(): int
+    {
+        $options = $this->config['encoding_options'] ?? null;
+
+        return is_int($options) ? $options : (JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 }

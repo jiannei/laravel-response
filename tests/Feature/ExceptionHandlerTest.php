@@ -57,6 +57,64 @@ test('handler renders http exceptions through the module', function () {
         ->assertJsonPath('message', 'Not found');
 });
 
+test('handler keeps the status and message of unconfigured http exceptions', function () {
+    Route::get('/teapot', fn () => abort(418, 'Teapot'));
+
+    $this->getJson('/teapot')
+        ->assertStatus(418)
+        ->assertJsonPath('status', 'error')
+        ->assertJsonPath('code', 418)
+        ->assertJsonPath('message', 'Teapot')
+        ->assertJsonPath('error.message', 'Teapot');
+});
+
+test('exception rules override code, message, header and options', function () {
+    $this->useResponseConfig([
+        'exception' => [
+            NotFoundHttpException::class => [
+                'message' => 'Custom not-found message',
+                'code' => 418,
+                'header' => ['X-Custom-Header' => 'foo'],
+                'options' => JSON_UNESCAPED_SLASHES,
+            ],
+        ],
+    ]);
+
+    Route::get('/missing-rule', fn () => abort(404, 'Original message'));
+
+    $response = $this->getJson('/missing-rule');
+
+    $response->assertStatus(418)
+        ->assertHeader('X-Custom-Header', 'foo')
+        ->assertJsonPath('status', 'error')
+        ->assertJsonPath('code', 418)
+        ->assertJsonPath('message', 'Custom not-found message');
+
+    expect($response->baseResponse->getEncodingOptions())->toBe(JSON_UNESCAPED_SLASHES);
+});
+
+test('validation rules can override the error payload', function () {
+    $this->useResponseConfig([
+        'exception' => [
+            ValidationException::class => [
+                'message' => 'Validation failed',
+                'error' => ['custom' => ['error']],
+            ],
+        ],
+    ]);
+
+    Route::get('/validation-rule', function () {
+        throw ValidationException::withMessages([
+            'email' => ['The email field is required.'],
+        ]);
+    });
+
+    $this->getJson('/validation-rule')
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Validation failed')
+        ->assertJsonPath('error.custom.0', 'error');
+});
+
 test('handler renders generic throwables through the module', function () {
     Route::get('/boom', function () {
         throw new RuntimeException('boom');

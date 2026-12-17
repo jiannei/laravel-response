@@ -24,6 +24,7 @@ test('legacy trait keeps the shortcut methods and location headers', function ()
 
     expect($legacy->ok('成功')->status())->toEqual(200)
         ->and($legacy->errorNotFound()->status())->toEqual(404)
+        ->and($legacy->errorInternal()->status())->toEqual(500)
         ->and($legacy->accepted(location: '/next')->headers->get('Location'))->toEqual('/next')
         ->and($legacy->created(location: '/created')->headers->get('Location'))->toEqual('/created');
 });

@@ -44,6 +44,9 @@ jobs:
             - name: Show analysed Laravel version
               run: composer show laravel/framework
 
+            - name: Run Pint
+              run: vendor/bin/pint --test
+
             - name: Run PHPStan
               run: vendor/bin/phpstan analyse --memory-limit=512M
 
@@ -133,6 +136,38 @@ jobs:
 
             - name: Run tests
               run: vendor/bin/pest --ci
+
+    coverage:
+        name: Coverage - L13 - P8.4
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.4'
+                  extensions: curl, dom, fileinfo, filter, libxml, mbstring, pcntl, pdo, pdo_sqlite, sqlite3, zip
+                  coverage: xdebug
+
+            - name: Cache Composer packages
+              uses: actions/cache@v6
+              with:
+                  path: ~/.cache/composer
+                  key: ${{ runner.os }}-composer-coverage-${{ hashFiles('composer.json') }}
+                  restore-keys: |
+                      ${{ runner.os }}-composer-coverage-
+
+            - name: Install dependencies
+              run: |
+                  composer require "laravel/framework:13.*" "orchestra/testbench:^11.0" \
+                      "pestphp/pest:^5.0" "jiannei/laravel-enum:^4.0" \
+                      --no-interaction --no-update
+                  composer update --prefer-stable --prefer-dist --no-interaction --no-progress
+
+            - name: Run tests with coverage
+              run: vendor/bin/pest --coverage --ci
 
     legacy-tests:
         name: Legacy P${{ matrix.php }} - L${{ matrix.laravel }}

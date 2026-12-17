@@ -61,14 +61,8 @@ test('created', function () {
 test('no content', function () {
     $response = Response::noContent();
 
-    expect($response->status())->toEqual(204)
-        ->and($response->getData(true))->toMatchArray([
-            'status' => 'success',
-            'code' => 204,
-            'message' => '',
-            'data' => [],
-            'error' => [],
-        ]);
+    expect($response->status())->toBe(204)
+        ->and($response->getContent())->toBe('');
 });
 
 test('success with array data', function () {
@@ -180,6 +174,17 @@ test('success with message', function () {
             'message' => '成功',
             'data' => [],
             'error' => [],
+        ]);
+});
+
+test('created accepts a resource', function () {
+    $user = User::factory()->make();
+    $response = Response::created(new UserResource($user));
+
+    expect($response->status())->toBe(201)
+        ->and($response->getData(true)['data'])->toMatchArray([
+            'nickname' => $user->name,
+            'email' => $user->email,
         ]);
 });
 

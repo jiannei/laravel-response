@@ -12,20 +12,18 @@
 namespace Jiannei\Response\Laravel\Support\Traits;
 
 use Illuminate\Http\JsonResponse;
-use Jiannei\Response\Laravel\Support\Facades\Response as ResponseFacade;
+use Jiannei\Response\Laravel\Support\Format;
 
 trait JsonResponseTrait
 {
     /**
      * Respond with an accepted response and associate a location if provided.
-     *
-     * @param  array<string, mixed>  $data
      */
-    public function accepted(array $data = [], string $message = '', string $location = ''): JsonResponse
+    public function accepted(mixed $data = [], string $message = '', string $location = ''): JsonResponse
     {
         $response = $this->success($data, $message, 202);
 
-        if ($location) {
+        if ($location !== '') {
             $response->header('Location', $location);
         }
 
@@ -34,14 +32,12 @@ trait JsonResponseTrait
 
     /**
      * Respond with a created response and associate a location if provided.
-     *
-     * @param  array<string, mixed>  $data
      */
-    public function created(array $data = [], string $message = '', string $location = ''): JsonResponse
+    public function created(mixed $data = [], string $message = '', string $location = ''): JsonResponse
     {
         $response = $this->success($data, $message, 201);
 
-        if ($location) {
+        if ($location !== '') {
             $response->header('Location', $location);
         }
 
@@ -53,7 +49,7 @@ trait JsonResponseTrait
      */
     public function noContent(string $message = ''): JsonResponse
     {
-        return $this->success(message: $message, code: 204);
+        return (new JsonResponse(status: 204))->setContent('');
     }
 
     /**
@@ -113,16 +109,24 @@ trait JsonResponseTrait
     }
 
     /**
+     * Return a 500 internal server error.
+     */
+    public function errorInternal(string $message = ''): JsonResponse
+    {
+        return $this->fail($message, 500);
+    }
+
+    /**
      * Return a failed response.
      *
      * The mixed parameter is kept for backwards compatibility; non-array and
-     * non-object values are ignored, as they were by the old formatter.
+     * non-object values are ignored.
      */
     public function fail(string $message = '', int|\BackedEnum $code = 500, mixed $errors = null): JsonResponse
     {
         $errors = is_array($errors) || is_object($errors) ? $errors : null;
 
-        return ResponseFacade::fail($message, $code, $errors);
+        return $this->formatter()->make(message: $message, code: $code, error: $errors);
     }
 
     /**
@@ -130,6 +134,17 @@ trait JsonResponseTrait
      */
     public function success(mixed $data = [], string $message = '', int|\BackedEnum $code = 200): JsonResponse
     {
-        return ResponseFacade::success($data, $message, $code);
+        return $this->formatter()->make(data: $data, message: $message, code: $code);
+    }
+
+    /**
+     * Resolve the configured response formatter.
+     */
+    protected function formatter(): Format
+    {
+        /** @var Format $format */
+        $format = app(Format::class);
+
+        return $format;
     }
 }

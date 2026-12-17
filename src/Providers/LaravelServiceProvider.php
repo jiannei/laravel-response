@@ -15,7 +15,6 @@ use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Jiannei\Response\Laravel\Http\Exceptions\Handler;
-use Jiannei\Response\Laravel\Support\Config\ResponseConfig;
 use Jiannei\Response\Laravel\Support\Format;
 
 class LaravelServiceProvider extends ServiceProvider
@@ -29,26 +28,22 @@ class LaravelServiceProvider extends ServiceProvider
             Handler::class
         );
 
-        $this->app->singleton(ResponseConfig::class, function ($app) {
+        $this->app->singleton(Format::class, function ($app) {
             $config = $app->config->get('response', []);
+            $config = is_array($config) ? $config : [];
 
-            return new ResponseConfig(is_array($config) ? $config : []);
-        });
+            $format = is_array($config['format'] ?? null) ? $config['format'] : [];
+            $class = $format['class'] ?? Format::class;
 
-        $this->app->bind(Format::class, function ($app) {
-            /** @var ResponseConfig $config */
-            $config = $app->make(ResponseConfig::class);
-            $formatter = $config->formatterClass();
-
-            if (! class_exists($formatter) || ! is_a($formatter, Format::class, true)) {
+            if (! is_string($class) || ! class_exists($class) || ! is_a($class, Format::class, true)) {
                 throw new InvalidArgumentException(sprintf(
                     'Invalid response formatter [%s]; it must extend [%s].',
-                    $formatter,
+                    is_string($class) ? $class : get_debug_type($class),
                     Format::class
                 ));
             }
 
-            return new $formatter($config);
+            return new $class($config);
         });
     }
 
