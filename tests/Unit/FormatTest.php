@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Lang;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
@@ -123,6 +124,7 @@ test('collection aliases leave business fields and input objects intact', functi
 
 test('hidden messages never trigger translation', function () {
     config(['response.format.message' => false]);
+    Lang::shouldReceive('has')->never();
     $format = new class extends Format
     {
         #[Override]
@@ -133,6 +135,7 @@ test('hidden messages never trigger translation', function () {
     };
 
     expect($format->make()->getData(true))->not->toHaveKey('message');
+    expect($format->make(code: ResponseEnum::MODEL_NOT_FOUND)->getData(true))->not->toHaveKey('message');
 });
 
 test('hidden data and list items never serialize', function () {
@@ -314,6 +317,54 @@ enum StringResponseCode: string
     case Invalid = 'INVALID';
     case Overflow = '9999999999999999999999999999';
 }
+
+test('enum keys take precedence only for enum arguments and keep codes numeric', function () {
+    app('translator')->addLines([
+        'enums.'.ResponseEnum::class.'.VALIDATION_FAILED' => 'Invalid fields',
+        'enums.'.StringResponseCode::class.'.Valid' => 'Another enum',
+        'enums.'.ResponseEnum::class.'.SERVICE_REGISTER_SUCCESS' => 'Welcome',
+    ], 'zh_CN');
+
+    $case = ResponseEnum::VALIDATION_FAILED;
+    $failure = Response::fail(code: $case);
+    $success = Response::success(code: ResponseEnum::SERVICE_REGISTER_SUCCESS);
+    expect($failure->status())->toBe(422)
+        ->and($failure->getData()->code)->toBe(422001)
+        ->and($failure->getData()->message)->toBe('Invalid fields')
+        ->and(Response::localize($case)->getData()->message)->toBe('Invalid fields')
+        ->and(Response::localize($case->value)->getData()->message)->toBe('验证失败')
+        ->and(Response::fail('Explicit', $case)->getData()->message)->toBe('Explicit')
+        ->and(Response::fail(code: StringResponseCode::Valid)->getData()->message)->toBe('Another enum')
+        ->and(Response::fail(code: StringResponseCode::Valid)->getData()->code)->toBe(422001)
+        ->and($success->status())->toBe(200)
+        ->and($success->getData()->code)->toBe(200101)
+        ->and($success->getData()->message)->toBe('Welcome');
+});
+
+test('enum translations follow the request language before falling back to numeric keys and HTTP text', function () {
+    config(['response.locale' => 'custom.codes']);
+    $case = ResponseEnum::MODEL_NOT_FOUND;
+    $key = 'enums.'.$case::class.'.'.$case->name;
+    $translator = app('translator');
+    $translator->setFallback('en');
+    $translator->addLines(['custom.codes.404001' => 'Numeric'], 'zh_CN');
+    expect(Response::fail(code: $case)->getData()->message)->toBe('Numeric');
+    $translator->addLines([$key => 'Fallback'], 'en');
+    expect(Response::fail(code: $case)->getData()->message)->toBe('Fallback')
+        ->and(Response::fail(code: 404001)->getData()->message)->toBe('Numeric');
+    $translator->addLines([$key => '本地译文'], 'zh_CN');
+    expect(Response::localize($case)->getData()->message)->toBe('本地译文');
+    app()->setLocale('en');
+    expect(Response::localize($case)->getData()->message)->toBe('Fallback')
+        ->and(Response::localize(404001)->getData()->message)->toBe('Not Found')
+        ->and(Response::localize(ResponseEnum::UNAVAILABLE)->getData()->message)->toBe('Service Unavailable');
+});
+
+test('enum translations preserve string values and skip non-strings', function (mixed $translation, string $expected) {
+    app('translator')->addLines(['enums.'.ResponseEnum::class.'.MODEL_NOT_FOUND' => $translation], 'zh_CN');
+
+    expect(Response::fail(code: ResponseEnum::MODEL_NOT_FOUND)->getData()->message)->toBe($expected);
+})->with([['', ''], ['0', '0'], [['nested' => 'value'], '数据未找到']]);
 
 test('string enums must represent integer business codes', function () {
     expect(Response::fail(code: StringResponseCode::Valid)->status())->toBe(422)

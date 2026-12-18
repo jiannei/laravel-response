@@ -36,7 +36,7 @@ class Format implements ResponseFormatter
         int|BackedEnum $code = 200,
         array|object|null $error = null,
     ): JsonResponse {
-        [$code, $httpCode, $status] = ResponseCode::resolve($code);
+        [$value, $httpCode, $status] = ResponseCode::resolve($code);
         if (in_array($httpCode, [204, 205], true)) {
             return (new JsonResponse(status: $httpCode))->setContent('');
         }
@@ -50,10 +50,13 @@ class Format implements ResponseFormatter
 
         $payload = $this->envelope([
             'status' => $status,
-            'code' => $code,
+            'code' => $value,
             'message' => $message !== ''
                 ? $message
-                : fn () => $this->localizedMessage($code) ?? HttpResponse::$statusTexts[$httpCode] ?? '',
+                : fn () => $this->enumMessage($code)
+                    ?? $this->localizedMessage($value)
+                    ?? HttpResponse::$statusTexts[$httpCode]
+                    ?? '',
             'data' => is_object($data) ? fn () => $this->transformObject($data) : ($data ?? (object) []),
             'error' => fn () => $this->serializeValue($error ?: (object) []),
         ], $aliases);
@@ -74,11 +77,23 @@ class Format implements ResponseFormatter
         return $response;
     }
 
+    private function enumMessage(int|BackedEnum $code): ?string
+    {
+        return $code instanceof BackedEnum
+            ? $this->translation('enums.'.$code::class.'.'.$code->name)
+            : null;
+    }
+
     protected function localizedMessage(int $code): ?string
     {
         $locale = Config::get('response.locale');
         $locale = is_string($locale) && $locale !== '' ? $locale : 'response';
-        $key = "{$locale}.{$code}";
+
+        return $this->translation("{$locale}.{$code}");
+    }
+
+    private function translation(string $key): ?string
+    {
         $translation = Lang::has($key) ? Lang::get($key) : null;
 
         return is_string($translation) ? $translation : null;

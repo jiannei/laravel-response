@@ -41,6 +41,7 @@
   - [Shortcuts](#shortcuts)
   - [Failure Response](#failure-response)
   - [Exception Response](#exception-response)
+  - [Versioned Validation Errors](#versioned-validation-errors)
   - [Custom Business Codes](#custom-business-codes)
   - [Localized Code Descriptions](#localized-code-descriptions)
 - [Related Links](#related-links)
@@ -113,7 +114,7 @@ php artisan vendor:publish --tag=response
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `error_code` | `false` | Set to `200` or `500` to override the HTTP status for failures |
-| `locale` | `'response'` | Translation key prefix for business codes |
+| `locale` | `'response'` | Numeric translation key prefix. Enum cases use the `enums` group first |
 | `exception_handler` | `true` | Set to `false` to keep your application’s exception handler |
 | `exception` | `[]` | Map each exception to an enum case or to `false` for Laravel’s default handling |
 | `format` | `['error' => (bool) env('APP_DEBUG', false)]` | Control field visibility and aliases |
@@ -135,6 +136,16 @@ return [
 ### Laravel Resources
 
 Use `UserResource` to select the fields each record exposes. To keep query parameters in pagination links, call `withQueryString()` on the paginator before creating the resource collection.
+
+Set `format.list.data = 'items'` to place records from resource collections and paginators in `data.items`. The default location is `data.data`. With the alias, an empty resource collection has `items: []` and `meta: {}`. Passing an empty array directly still gives `data: []`.
+
+| Method | Metadata location | Fields |
+| --- | --- | --- |
+| `paginate()` | `data.meta.pagination` | `count`, `per_page`, `current_page`, `total`, `total_pages`, `links` |
+| `simplePaginate()` | `data.meta.pagination` | `count`, `per_page`, `current_page`, `links` |
+| `cursorPaginate()` | `data.meta.cursor` | `current`, `prev`, `next`, `count` |
+
+`count` is the number of records on the current page. When there is no previous or next page, `links` is `{}`.
 
 #### Cursor Pagination
 
@@ -229,6 +240,42 @@ Send `Accept: application/json` to request JSON error responses.
 - **Missing models** trigger HTTP 404 with business code `404001` when `User::findOrFail($id)` fails under the [mapping above](#configure-exception-messages-with-enums).
 - **Outside a controller**, stop the request with a response object, for example `abort(Response::errorForbidden())`.
 
+**5xx messages with debugging off**
+
+The built-in JSON exception handler hides the original HTTP 5xx exception message. Even if you enable or rename `error`, the details contain only `{}`. For general exceptions, this protection applies if either the original or the mapped status is 5xx. Protocol headers such as `Retry-After` are preserved.
+
+If you used `abort(503, '...')` for client-facing messages, use a `response.503` translation, an [enum mapping](#configure-exception-messages-with-enums) or `abort(Response::fail('Service unavailable', 503))`. Your application controls the content of explicit responses, custom render callbacks and exceptions delegated to Laravel.
+
+### Versioned Validation Errors
+
+`response.exception` mappings apply to every route. To return all field errors in `data.errors` only for V1, import these types at the top of `bootstrap/app.php` and put the callbacks inside the existing `withExceptions` closure. This example uses [ResponseEnum](#custom-business-codes) below and works with `format.error` disabled.
+
+```php
+use App\Enums\ResponseEnum;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+
+$exceptions->shouldRenderJsonWhen(
+    fn (Request $request) => $request->is('api', 'api/*') || $request->expectsJson()
+);
+
+$exceptions->render(function (ValidationException $e, Request $request) {
+    if (! $request->is('api/v1', 'api/v1/*') || $e->response !== null || $e->status !== 422) {
+        return null;
+    }
+
+    return app(ResponseFormatter::class)->make(
+        data: ['errors' => $e->errors()],
+        code: ResponseEnum::VALIDATION_FAILED,
+    );
+});
+```
+
+Matching both `/api` and its subpaths ensures JSON error responses even when the client omits `Accept` or requests HTML. Ordinary V1 validation failures return HTTP 422 with business code `4220001`. Each field in `data.errors` includes all of its messages. Check that these messages are suitable for clients.
+
+Returning `null` lets normal handling continue for legacy routes, custom validation statuses and prebuilt responses. Similarly, an `AuthenticationException` callback can return `Response::fail(code: 4010001)` only for V1 and leave legacy routes on `401`.
+
 ### Custom Business Codes
 
 Define business codes in a PHP enum to share them between controllers and the exception handler.
@@ -241,6 +288,7 @@ namespace App\Enums;
 enum ResponseEnum: int
 {
     case MODEL_NOT_FOUND = 404001;
+    case VALIDATION_FAILED = 4220001;
 }
 ```
 
@@ -252,13 +300,32 @@ return Response::fail(code: ResponseEnum::MODEL_NOT_FOUND);
 
 ### Localized Code Descriptions
 
-Add translations keyed by the full business code in `lang/zh_CN/response.php`. With `zh_CN` active, both the example above and the mapped exception return “数据未找到”.
+For enum cases, the default formatter looks up `enums.<fully qualified class name>.<case name>`. This shares the translations in `lang/zh_CN/enums.php` with the default `description()` in `jiannei/laravel-enum`. Native `BackedEnum` cases work without extra dependencies or registration.
+
+```php
+use App\Enums\ResponseEnum;
+
+return [
+    ResponseEnum::class => [
+        'MODEL_NOT_FOUND' => '数据未找到',
+        'VALIDATION_FAILED' => '验证失败',
+    ],
+];
+```
+
+With `zh_CN` active, both `Response::fail(code: ResponseEnum::MODEL_NOT_FOUND)` and the mapped model exception return “数据未找到”. If you always pass enum cases, this is the only translation you need.
+
+Passing `404001` or the `->value` of an integer-backed enum looks up only the numeric key. By default, add translations keyed by the full business code in `lang/zh_CN/response.php`.
 
 ```php
 return [
-    404001 => '数据未找到',
+    404001 => '资源不存在',
 ];
 ```
+
+An explicit non-empty message takes precedence. For an enum case, Laravel checks the current and fallback languages for the enum key before trying the numeric key. Missing translations fall back to the HTTP status text. The examples above both return HTTP 404 and the integer `404001` in `code`.
+
+When upgrading from 7.2, review any enum translations that differ from numeric messages before exposing them to clients. Pass an integer to keep the numeric translation. The formatter reads translation keys directly and never calls a custom `description()` method.
 
 ## Related Links
 

@@ -41,6 +41,7 @@
   - [快捷方法](#快捷方法)
   - [失败响应](#失败响应)
   - [异常响应](#异常响应)
+  - [按接口版本返回验证错误](#按接口版本返回验证错误)
   - [自定义业务码](#自定义业务码)
   - [本地化业务码描述](#本地化业务码描述)
 - [相关链接](#相关链接)
@@ -113,7 +114,7 @@ php artisan vendor:publish --tag=response
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `error_code` | `false` | 设为 `200` 或 `500` 可统一失败响应的 HTTP 状态码 |
-| `locale` | `'response'` | 业务码翻译键前缀 |
+| `locale` | `'response'` | 数字码翻译键前缀。枚举优先使用 `enums` 分组 |
 | `exception_handler` | `true` | 设为 `false` 可保留应用原有的异常处理器 |
 | `exception` | `[]` | 将异常类映射到业务码枚举或 `false`，后者交给 Laravel 处理 |
 | `format` | `['error' => (bool) env('APP_DEBUG', false)]` | 控制字段显隐和别名 |
@@ -135,6 +136,16 @@ return [
 ### Laravel Resource
 
 用 `UserResource` 控制每条记录的输出字段。需要在分页链接中保留查询参数时，先对分页器调用 `withQueryString()`，再创建 Resource 集合。
+
+配置 `format.list.data = 'items'` 后，Resource 集合与分页器的记录位于 `data.items`，默认位置为 `data.data`。空集合返回 `items: []` 和 `meta: {}`。直接传入普通空数组时仍为 `data: []`。
+
+| 分页方法 | 元数据位置 | 字段 |
+| --- | --- | --- |
+| `paginate()` | `data.meta.pagination` | `count`、`per_page`、`current_page`、`total`、`total_pages`、`links` |
+| `simplePaginate()` | `data.meta.pagination` | `count`、`per_page`、`current_page`、`links` |
+| `cursorPaginate()` | `data.meta.cursor` | `current`、`prev`、`next`、`count` |
+
+`count` 表示当前页记录数。没有上一页和下一页时，`links` 为 `{}`。
 
 #### 游标分页
 
@@ -229,6 +240,40 @@ return Response::fail('User not found', 404001);
 - **模型不存在**时，`User::findOrFail($id)` 会抛出异常。配置[异常映射](#通过枚举配置异常消息)后，响应为 HTTP 404，业务码为 `404001`。
 - **在控制器外终止请求**时，直接传入响应对象，例如 `abort(Response::errorForbidden())`。
 
+**关闭调试时的 5xx 消息**　内置 JSON 异常处理器会隐藏 HTTP 5xx 异常原文。即使开启或重命名 `error`，详情也只返回 `{}`。普通异常映射前后只要有一方为 5xx，就会应用这项保护。`Retry-After` 等协议头会保留。
+
+如果曾用 `abort(503, '...')` 向客户端传递消息，请改用 `response.503` 译文、[枚举映射](#通过枚举配置异常消息)或 `abort(Response::fail('Service unavailable', 503))`。显式响应、应用自定义渲染和交回 Laravel 处理的异常由应用负责控制公开内容。
+
+### 按接口版本返回验证错误
+
+`response.exception` 的映射对所有路由生效。如果只希望 V1 返回完整的 `data.errors`，可在 `bootstrap/app.php` 顶部导入以下类型，将回调放入现有的 `withExceptions` 闭包中。示例使用下文的 [ResponseEnum](#自定义业务码)，无需开启 `format.error`。
+
+```php
+use App\Enums\ResponseEnum;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+
+$exceptions->shouldRenderJsonWhen(
+    fn (Request $request) => $request->is('api', 'api/*') || $request->expectsJson()
+);
+
+$exceptions->render(function (ValidationException $e, Request $request) {
+    if (! $request->is('api/v1', 'api/v1/*') || $e->response !== null || $e->status !== 422) {
+        return null;
+    }
+
+    return app(ResponseFormatter::class)->make(
+        data: ['errors' => $e->errors()],
+        code: ResponseEnum::VALIDATION_FAILED,
+    );
+});
+```
+
+这里同时匹配 `/api` 和子路径，即使请求没有 `Accept` 或请求 HTML，也返回 JSON 异常响应。V1 的常规验证失败返回 HTTP 422 和业务码 `4220001`，`data.errors` 按字段保留全部提示。请确保这些提示适合公开。
+
+回调返回 `null` 时继续原有流程，保留旧接口、自定义验证状态和预构建响应。同样可以在 `AuthenticationException` 回调中仅对 V1 返回 `Response::fail(code: 4010001)`，旧接口继续返回 `401`。
+
 ### 自定义业务码
 
 用 PHP 枚举定义业务码，供控制器和异常处理器共用。
@@ -241,6 +286,7 @@ namespace App\Enums;
 enum ResponseEnum: int
 {
     case MODEL_NOT_FOUND = 404001;
+    case VALIDATION_FAILED = 4220001;
 }
 ```
 
@@ -252,13 +298,32 @@ return Response::fail(code: ResponseEnum::MODEL_NOT_FOUND);
 
 ### 本地化业务码描述
 
-在 `lang/zh_CN/response.php` 中以完整业务码为键添加译文。语言为 `zh_CN` 时，上例和模型异常都会返回「数据未找到」。
+传入枚举项时，默认格式化器按 `enums.<完整类名>.<枚举项名称>` 查找译文，与 `jiannei/laravel-enum` 的默认 `description()` 共用 `lang/zh_CN/enums.php`。原生 `BackedEnum` 也适用，无需安装额外依赖或登记枚举类。
+
+```php
+use App\Enums\ResponseEnum;
+
+return [
+    ResponseEnum::class => [
+        'MODEL_NOT_FOUND' => '数据未找到',
+        'VALIDATION_FAILED' => '验证失败',
+    ],
+];
+```
+
+语言为 `zh_CN` 时，`Response::fail(code: ResponseEnum::MODEL_NOT_FOUND)` 和上面的模型异常映射都返回「数据未找到」。如果只使用枚举，维护这份译文即可。
+
+直接传入 `404001` 或整数枚举的 `->value` 时，只查数字键。默认在 `lang/zh_CN/response.php` 中以完整业务码为键添加译文。
 
 ```php
 return [
-    404001 => '数据未找到',
+    404001 => '资源不存在',
 ];
 ```
+
+显式非空消息优先。传入枚举时，先按 Laravel 的当前语言和回退语言查找枚举键，再尝试数字键。找不到译文时使用 HTTP 状态描述。上例中两种调用的 HTTP 状态均为 404，响应体的 `code` 均为整数 `404001`。
+
+从 7.2 升级时，若两处译文不同，请确认枚举译文适合对外展示。仍要沿用数字译文时可传入整数码。格式化器直接读取语言键，不调用自定义 `description()` 方法。
 
 ## 相关链接
 

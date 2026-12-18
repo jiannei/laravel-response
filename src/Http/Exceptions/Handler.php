@@ -11,6 +11,7 @@
 
 namespace Jiannei\Response\Laravel\Http\Exceptions;
 
+use BackedEnum;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Exceptions\Handler as LaravelHandler;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
 use Jiannei\Response\Laravel\Support\ExceptionRuleResolver;
+use Jiannei\Response\Laravel\Support\ResponseCode;
 use Jiannei\Response\Laravel\Support\ResponseFields;
 use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -88,7 +90,7 @@ class Handler extends LaravelHandler
             return null;
         }
 
-        [$code, $message, $error] = $this->exceptionDefaults($e, $rule === null);
+        [$code, $message, $error] = $this->exceptionDefaults($e, $rule);
         $response = app(ResponseFormatter::class)->make(null, $message, $rule ?? $code, $error);
 
         if ($e instanceof HttpExceptionInterface) {
@@ -103,10 +105,10 @@ class Handler extends LaravelHandler
     }
 
     /** @return array{int, string, array<string, mixed>|null} */
-    private function exceptionDefaults(Throwable $e, bool $useMessage): array
+    private function exceptionDefaults(Throwable $e, ?BackedEnum $rule): array
     {
         $fields = ResponseFields::aliases();
-        $useMessage = $useMessage && isset($fields['message']);
+        $useMessage = $rule === null && isset($fields['message']);
         $showError = isset($fields['error']);
 
         if ($e instanceof ValidationException) {
@@ -123,6 +125,14 @@ class Handler extends LaravelHandler
 
         $http = $e instanceof HttpExceptionInterface;
         $code = $http ? $e->getStatusCode() : 500;
+
+        // Laravel can include the original HTTP message in the details even outside debug mode.
+        if (! Config::get('app.debug') && (
+            intdiv($code, 100) === 5 || ($rule !== null && ResponseCode::resolve($rule)[2] === 'fail')
+        )) {
+            return [$code, '', null];
+        }
+
         $message = $useMessage && $http && $code !== 404 ? $e->getMessage() : '';
 
         return [$code, $message, $showError ? $this->convertExceptionToArray($e) : null];

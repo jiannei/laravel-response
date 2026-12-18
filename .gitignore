@@ -11,3 +11,4 @@ composer.lock
 .superpowers/
 .codegraph/
 phpunit.xml
+docs/

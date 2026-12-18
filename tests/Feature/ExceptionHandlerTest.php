@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
+use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
 use Jiannei\Response\Laravel\Http\Exceptions\Handler;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
@@ -102,6 +103,74 @@ test('mapped HTTP exceptions preserve Unicode and response headers', function ()
         ->assertJsonPath('code', 401001)->assertJsonPath('message', '请先登录');
 
     expect($response->getContent())->toContain('请先登录');
+});
+
+test('production HTTP server errors never expose the exception, even through aliases', function (int $status, bool|string $details) {
+    config(['app.debug' => false, 'response.format.error' => $details, 'response.format.message' => 'msg']);
+    Route::get('/down', fn () => abort($status, 'private_marker', ['Retry-After' => '30']));
+
+    $response = $this->getJson('/down')->assertStatus($status)->assertHeader('Retry-After', '30')
+        ->assertJsonPath('status', 'fail')->assertJsonPath('code', $status)
+        ->assertJsonPath('msg', Response::fail(code: $status)->getData()->msg)
+        ->assertDontSee('private_marker');
+    if ($details === false) {
+        $response->assertJsonMissingPath('error');
+    } else {
+        $name = $details === true ? 'error' : $details;
+        expect($response->getData()->$name)->toEqual(new stdClass);
+    }
+})->with([[500, false], [502, true], [503, false], [503, 'details'], [504, true]]);
+
+test('a production HTTP error uses its translated message while debug mode keeps the original', function () {
+    config(['app.debug' => false, 'response.format.error' => true]);
+    app('translator')->addLines(['response.503' => '暂不可用'], 'zh_CN');
+    Route::get('/down', fn () => abort(503, 'private_marker'));
+    Route::get('/client', fn () => abort(418, 'Teapot'));
+
+    $this->getJson('/down')->assertStatus(503)->assertJsonPath('message', '暂不可用')->assertDontSee('private_marker');
+    $this->getJson('/client')->assertStatus(418)->assertJsonPath('message', 'Teapot');
+    config(['app.debug' => true]);
+    $this->getJson('/down')->assertJsonPath('message', 'private_marker')->assertJsonPath('error.message', 'private_marker');
+});
+
+test('server errors are sanitized before mapping or HTTP overrides can mask them', function (int $source, BackedEnum $mapped, int|false $override, int $expected) {
+    config([
+        'app.debug' => false,
+        'response.format.error' => 'details',
+        'response.error_code' => $override,
+        'response.exception' => [HttpException::class => $mapped],
+    ]);
+    app('translator')->addLines(['enums.'.$mapped::class.'.'.$mapped->name => 'Public message'], 'zh_CN');
+    Route::get('/mapped', fn () => abort($source, 'private_marker'));
+
+    $this->getJson('/mapped')->assertStatus($expected)->assertJsonPath('code', $mapped->value)
+        ->assertDontSee('private_marker')->assertJsonPath('message', 'Public message');
+})->with([
+    [503, ResponseEnum::UNAVAILABLE, false, 503],
+    [503, ResponseEnum::MODEL_NOT_FOUND, 200, 200],
+    [403, ResponseEnum::SYSTEM_ERROR, 500, 500],
+]);
+
+test('a custom formatter receives no production server exception details', function () {
+    config(['app.debug' => false, 'response.format.message' => false, 'response.format.error' => true]);
+    $this->mock(ResponseFormatter::class)->shouldReceive('make')
+        ->once()->with(null, '', 503, null)->andReturn(response()->json(['public' => true], 503));
+    Route::get('/down', fn () => abort(503, 'private_marker'));
+
+    $this->getJson('/down')->assertStatus(503)->assertExactJson(['public' => true]);
+});
+
+test('a mapped server error without a translation falls back to public HTTP text', function () {
+    config([
+        'app.debug' => false,
+        'response.format.error' => true,
+        'response.exception' => [HttpException::class => ResponseEnum::UNAVAILABLE],
+    ]);
+    Route::get('/down', fn () => abort(503, 'private_marker', ['Retry-After' => '30']));
+
+    $this->getJson('/down')->assertStatus(503)->assertHeader('Retry-After', '30')
+        ->assertJsonPath('code', 5030001)->assertJsonPath('message', 'Service Unavailable')
+        ->assertDontSee('private_marker');
 });
 
 test('handler renders generic throwables through the module', function () {

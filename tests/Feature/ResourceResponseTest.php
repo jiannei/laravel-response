@@ -8,9 +8,29 @@ use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use Illuminate\Pagination\CursorPaginator;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Route;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Tests\Models\User;
+
+test('the items alias preserves empty list, object and pagination types', function () {
+    config(['response.format.list.data' => 'items']);
+    expect(Response::ok()->getData()->data)->toEqual(new stdClass)
+        ->and(Response::success([])->getData()->data)->toBe([]);
+
+    $collection = fn ($page) => Response::success(JsonResource::collection($page))->getData()->data;
+    $pagination = ['count' => 0, 'per_page' => 20, 'current_page' => 1, 'links' => new stdClass];
+    expect($collection([]))->toEqual((object) ['items' => [], 'meta' => new stdClass])
+        ->and($collection(new Paginator([], 20)))->toEqual((object) [
+            'items' => [], 'meta' => (object) ['pagination' => (object) $pagination],
+        ])
+        ->and($collection(new LengthAwarePaginator([], 0, 20)))->toEqual((object) [
+            'items' => [], 'meta' => (object) ['pagination' => (object) ($pagination + ['total' => 0, 'total_pages' => 1])],
+        ])
+        ->and($collection(new CursorPaginator([], 20)))->toEqual((object) [
+            'items' => [], 'meta' => (object) ['cursor' => (object) ['current' => null, 'prev' => null, 'next' => null, 'count' => 0]],
+        ]);
+});
 
 test('custom 204-prefixed codes retain their payload while HTTP 204 stays empty', function () {
     Route::get('/business', fn () => Response::success(['id' => 4], code: 204001));

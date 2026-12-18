@@ -4,7 +4,7 @@ return [
     // Keep the HTTP status derived from the business code, or force failures to 200 or 500.
     'error_code' => false,
 
-    // Translation key prefix, e.g. lang/zh_CN/response.php.
+    // Numeric translation key prefix. Enum cases first use enums.<class>.<case>.
     'locale' => 'response',
 
     // Set to false to keep the application's exception handler.
