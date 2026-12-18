@@ -1,6 +1,8 @@
 <?php
 
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Support\Facades\Response;
+use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 
 function readmeExamples(string $file, string $language): array
 {
@@ -40,10 +42,10 @@ test('the JSON examples match real responses in both languages', function () {
     config(['app.debug' => false, 'response.format.error' => false, 'response.locale' => 'untranslated']);
     $examples = [
         'success' => Response::success(['name' => 'Jiannei']),
-        'failure' => Response::fail('User not found', 404001),
+        'failure' => Response::fail('User not found', ResponseEnum::MODEL_NOT_FOUND),
     ];
-    expect($examples['success']->getStatusCode())->toBe(200)
-        ->and($examples['failure']->getStatusCode())->toBe(404);
+    expect($examples['success']->getStatusCode())->toBe(HttpStatus::HTTP_OK->value)
+        ->and($examples['failure']->getStatusCode())->toBe(HttpStatus::HTTP_NOT_FOUND->value);
 
     foreach (['README.md', 'README-EN.md'] as $file) {
         $blocks = readmeExamples($file, 'json');

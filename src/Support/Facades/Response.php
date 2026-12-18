@@ -13,21 +13,22 @@ namespace Jiannei\Response\Laravel\Support\Facades;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Facade as IlluminateFacade;
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 
 /**
  * @method static JsonResponse accepted(mixed $data = null, string $message = '', string $location = '')
  * @method static JsonResponse created(mixed $data = null, string $message = '', string $location = '')
  * @method static JsonResponse noContent()
- * @method static JsonResponse localize(int|\BackedEnum $code = 200)
- * @method static JsonResponse ok(string $message = '', int|\BackedEnum $code = 200)
- * @method static JsonResponse success(mixed $data = null, string $message = '', int|\BackedEnum $code = 200)
+ * @method static JsonResponse localize(int|\BackedEnum $code = HttpStatus::HTTP_OK)
+ * @method static JsonResponse ok(string $message = '', int|\BackedEnum $code = HttpStatus::HTTP_OK)
+ * @method static JsonResponse success(mixed $data = null, string $message = '', int|\BackedEnum $code = HttpStatus::HTTP_OK)
  * @method static JsonResponse errorBadRequest(string $message = '')
  * @method static JsonResponse errorUnauthorized(string $message = '')
  * @method static JsonResponse errorForbidden(string $message = '')
  * @method static JsonResponse errorNotFound(string $message = '')
  * @method static JsonResponse errorMethodNotAllowed(string $message = '')
  * @method static JsonResponse errorInternal(string $message = '')
- * @method static JsonResponse fail(string $message = '', int|\BackedEnum $code = 500, array<string, mixed>|object|null $errors = null)
+ * @method static JsonResponse fail(string $message = '', int|\BackedEnum $code = HttpStatus::HTTP_INTERNAL_SERVER_ERROR, array<string, mixed>|object|null $errors = null)
  *
  * @see \Jiannei\Response\Laravel\Response
  */

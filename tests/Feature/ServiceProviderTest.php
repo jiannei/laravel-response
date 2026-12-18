@@ -8,8 +8,10 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Providers\LaravelServiceProvider;
 use Jiannei\Response\Laravel\Support\Facades\Response;
+use Jiannei\Response\Laravel\Support\ResponseCode;
 use Jiannei\Response\Laravel\Support\ResponseFields;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 use Jiannei\Response\Laravel\Tests\Support\Format as CustomFormat;
@@ -34,7 +36,7 @@ test('partial host configuration keeps the production error default', function (
 
     expect(config('response.exception.'.ValidationException::class))->toBeFalse()
         ->and(config('response.format.error'))->toBeFalse()
-        ->and(Response::fail('Invalid', 422, ['email' => ['invalid']])->getData(true))
+        ->and(Response::fail('Invalid', HttpStatus::HTTP_UNPROCESSABLE_ENTITY, ['email' => ['invalid']])->getData(true))
         ->toHaveKey('msg', 'Invalid')->not->toHaveKey('error');
 });
 
@@ -52,9 +54,15 @@ test('disabling exception handling preserves the host binding and response facad
 test('an application formatter binding handles both normal responses and exceptions', function () {
     $custom = new class implements ResponseFormatter
     {
-        public function make(mixed $payload = null, string $text = '', int|BackedEnum $status = 200, array|object|null $details = null): JsonResponse
-        {
-            return new JsonResponse(['custom' => $text], $status);
+        public function make(
+            mixed $payload = null,
+            string $text = '',
+            int|BackedEnum $status = HttpStatus::HTTP_OK,
+            array|object|null $details = null,
+        ): JsonResponse {
+            [, $httpStatus] = ResponseCode::resolve($status);
+
+            return new JsonResponse(['custom' => $text], $httpStatus);
         }
     };
     $this->app->instance(ResponseFormatter::class, $custom);
@@ -62,8 +70,8 @@ test('an application formatter binding handles both normal responses and excepti
 
     expect(Response::ok('hello')->getData(true))->toBe(['custom' => 'hello']);
     expect(Response::fail('failed')->getData(true))->toBe(['custom' => 'failed']);
-    Route::get('/teapot', fn () => abort(418, 'Teapot'));
-    $this->getJson('/teapot')->assertStatus(418)->assertExactJson(['custom' => 'Teapot']);
+    Route::get('/teapot', fn () => abort(HttpStatus::HTTP_I_AM_A_TEAPOT->value, 'Teapot'));
+    $this->getJson('/teapot')->assertStatus(HttpStatus::HTTP_I_AM_A_TEAPOT->value)->assertExactJson(['custom' => 'Teapot']);
 });
 
 test('the facade and handler both honor a formatter rebound after first use', function () {
@@ -86,7 +94,7 @@ test('published field rules support swaps and nested aliases together', function
 
     $page = new LengthAwarePaginator([1, 2], 2, 15, 1);
     expect(Response::success($page, 'OK')->getData(true))->toEqual([
-        'code' => 200,
+        'code' => HttpStatus::HTTP_OK->value,
         'message' => 'success',
         'status' => 'OK',
         'payload' => ['list' => [1, 2]],
@@ -114,7 +122,7 @@ test('invalid exception mappings are rejected during registration', function (mi
     'success enum' => [ResponseEnum::SERVICE_LOGIN_SUCCESS],
     'string success enum' => [InvalidExceptionCode::SUCCESS],
     'fallback success enum' => [InvalidExceptionCode::FALLBACK],
-    'raw code' => [422],
+    'raw code' => [HttpStatus::HTTP_UNPROCESSABLE_ENTITY->value],
     'null' => [null],
     'true' => [true],
 ]);
@@ -124,11 +132,13 @@ test('invalid runtime mappings fall back to the original exception status', func
     Route::get('/invalid', fn () => throw ValidationException::withMessages(['email' => 'Required']));
 
     $this->getJson('/invalid')->assertUnprocessable()
-        ->assertJsonPath('status', 'error')->assertJsonPath('code', 422)->assertJsonPath('message', 'Required');
+        ->assertJsonPath('status', 'error')
+        ->assertJsonPath('code', HttpStatus::HTTP_UNPROCESSABLE_ENTITY->value)
+        ->assertJsonPath('message', 'Required');
 })->with([
     'success enum' => [ResponseEnum::SERVICE_LOGIN_SUCCESS],
     'literal enum' => [InvalidExceptionCode::LITERAL],
-    'raw code' => [200],
+    'raw code' => [HttpStatus::HTTP_OK->value],
 ]);
 
 test('invalid settings are rejected during registration', function (string $key, mixed $value) {
@@ -138,7 +148,8 @@ test('invalid settings are rejected during registration', function (string $key,
         ->toThrow(InvalidArgumentException::class, "response.{$key}");
 })->with([
     'invalid status' => ['error_code', 999],
-    'string status' => ['error_code', '200'],
+    'unsupported HTTP override' => ['error_code', HttpStatus::HTTP_CREATED->value],
+    'string status' => ['error_code', (string) HttpStatus::HTTP_OK->value],
     'invalid prefix' => ['locale', []],
     'nested switch' => ['exception_handler', ['enabled' => false]],
     'invalid format' => ['format', false],
@@ -203,20 +214,20 @@ test('an already resolved formatter honors runtime changes for the facade and ha
 
     config([
         'response.format' => ['message' => 'msg', 'error' => false],
-        'response.error_code' => 200,
+        'response.error_code' => HttpStatus::HTTP_OK->value,
         'response.locale' => 'tenant',
     ]);
-    app('translator')->addLines(['tenant.409' => 'Duplicate'], 'zh_CN');
-    Route::get('/conflict', fn () => abort(409));
+    app('translator')->addLines(['tenant.'.HttpStatus::class.'.HTTP_CONFLICT' => 'Duplicate'], 'zh_CN');
+    Route::get('/conflict', fn () => abort(HttpStatus::HTTP_CONFLICT->value));
 
-    $failure = Response::fail(code: 409, errors: ['private' => 'hidden']);
-    expect($failure->status())->toBe(200)
+    $failure = Response::fail(code: HttpStatus::HTTP_CONFLICT, errors: ['private' => 'hidden']);
+    expect($failure->status())->toBe(HttpStatus::HTTP_OK->value)
         ->and($failure->getData(true))->toHaveKey('msg', 'Duplicate')->not->toHaveKey('error');
     $this->getJson('/conflict')->assertOk()->assertJsonPath('msg', 'Duplicate')->assertJsonMissingPath('error');
 
     config(['response.format' => ['error' => 'details'], 'response.error_code' => false]);
     expect(app(ResponseFormatter::class))->toBe($formatter)
-        ->and($formatter->make(code: 409)->status())->toBe(409)
+        ->and($formatter->make(code: HttpStatus::HTTP_CONFLICT)->status())->toBe(HttpStatus::HTTP_CONFLICT->value)
         ->and(Response::ok()->getData(true))->toHaveKey('details');
 });
 
@@ -262,7 +273,12 @@ test('invalid runtime error aliases cannot expose model identifiers or replace t
 
 test('an unset HTTP override restores the default status', function () {
     unset(app('config')['response.error_code']);
-    expect(Response::errorForbidden()->status())->toBe(403);
+    expect(Response::errorForbidden()->status())->toBe(HttpStatus::HTTP_FORBIDDEN->value);
+});
+
+test('an unsupported HTTP override keeps the original status at runtime', function () {
+    config(['response.error_code' => HttpStatus::HTTP_CREATED->value]);
+    expect(Response::errorForbidden()->status())->toBe(HttpStatus::HTTP_FORBIDDEN->value);
 });
 
 test('an unset locale restores the default translation prefix', function () {
@@ -276,8 +292,12 @@ test('an unset exception map restores default handling', function () {
 });
 
 test('runtime type errors fall back without breaking exception rendering', function () {
-    config(['response.exception' => 42, 'response.error_code' => '200', 'response.locale' => ['bad']]);
-    Route::get('/unauthorized', fn () => abort(401));
+    config([
+        'response.exception' => 42,
+        'response.error_code' => (string) HttpStatus::HTTP_OK->value,
+        'response.locale' => ['bad'],
+    ]);
+    Route::get('/unauthorized', fn () => abort(HttpStatus::HTTP_UNAUTHORIZED->value));
     $this->getJson('/unauthorized')->assertUnauthorized()->assertJsonPath('message', '授权失败');
 });
 
@@ -288,13 +308,13 @@ test('runtime alias conflicts preserve unaffected settings and never overwrite d
     ]]);
     $page = new LengthAwarePaginator([42], 1, 15, 1);
     $result = Response::success($page, 'ok')->getData(true);
-    expect($result)->toMatchArray(['status' => 'success', 'code' => 200, 'msg' => 'ok'])
+    expect($result)->toMatchArray(['status' => 'success', 'code' => HttpStatus::HTTP_OK->value, 'msg' => 'ok'])
         ->and($result['data']['data'])->toBe([42])
         ->and($result['data']['meta']['pagination']['total'])->toBe(1);
 });
 
 test('invalid runtime field names fall back without enabling hidden fields', function () {
     config(['response.format' => ['data' => false, 'code' => 'bad.name', 'message' => 1, 'error' => '123']]);
-    expect(Response::fail('bad', 400, ['secret' => 1])->getData(true))
-        ->toBe(['status' => 'error', 'code' => 400, 'message' => 'bad']);
+    expect(Response::fail('bad', HttpStatus::HTTP_BAD_REQUEST, ['secret' => 1])->getData(true))
+        ->toBe(['status' => 'error', 'code' => HttpStatus::HTTP_BAD_REQUEST->value, 'message' => 'bad']);
 });

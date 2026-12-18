@@ -1,6 +1,6 @@
 <h1 align="center">laravel-response</h1>
 
-<p align="center">为 Laravel API 项目提供一个规范统一的响应数据格式。</p>
+<p align="center">统一 Laravel API 的 JSON 响应格式。</p>
 
 <p align="center">
   <a href="README.md">简体中文</a> | <a href="README-EN.md">English</a>
@@ -22,7 +22,7 @@
 
 ## 简介
 
-`laravel-response` 让控制器和异常处理器返回相同格式的 JSON。你可以直接使用 HTTP 状态码，也可以用 PHP 枚举定义业务码。
+统一控制器和异常处理器的 JSON 响应格式。
 
 ## 目录
 
@@ -50,13 +50,13 @@
 
 ## 快速开始
 
-当前开发分支需要 PHP `^8.3` 和 Laravel `^13.46`。其他版本请参阅[安装与版本](#安装与版本)。
+开发分支需 PHP `^8.3` 和 Laravel `^13.46`。其他版本见[安装与版本](#安装与版本)。
 
 ```shell
 composer require jiannei/laravel-response
 ```
 
-在控制器中导入扩展包的 `Response` 门面。
+在控制器中使用 `Response` 门面。
 
 ```php
 use Jiannei\Response\Laravel\Support\Facades\Response;
@@ -64,7 +64,7 @@ use Jiannei\Response\Laravel\Support\Facades\Response;
 return Response::success(['name' => 'Jiannei']);
 ```
 
-使用默认配置、关闭调试且未设置译文时，返回 HTTP 200。
+默认响应（HTTP 200）
 
 ```json
 {"status": "success", "code": 200, "message": "OK", "data": {"name": "Jiannei"}}
@@ -72,9 +72,9 @@ return Response::success(['name' => 'Jiannei']);
 
 ## 特性
 
-- 返回 Laravel 原生 `JsonResponse`，可链式调用 `header()`。
-- 支持 Eloquent 模型、集合、Resource 和分页器。
-- 可重命名或隐藏字段，将异常映射到业务码，并按语言返回消息。
+- 用 `header()` 设置响应头。
+- 直接传入模型、集合、Resource 或分页器。
+- 自定义字段、异常映射和多语言消息。
 
 ## 响应格式
 
@@ -82,8 +82,8 @@ return Response::success(['name' => 'Jiannei']);
 | --- | --- |
 | `status` | 成功为 `success`，4xx 为 `error`，5xx 为 `fail` |
 | `code` | HTTP 状态码或完整业务码 |
-| `message` | 优先使用传入的消息，其次是译文，最后是 HTTP 状态描述 |
-| `data` | 业务数据。省略或传入 `null` 时为 `{}`，空数组保留为 `[]` |
+| `message` | 响应消息，支持[本地化](#本地化业务码描述) |
+| `data` | 省略或传 `null` 返回 `{}`，传空数组返回 `[]` |
 | `error` | 错误详情，默认仅在 `APP_DEBUG=true` 时显示 |
 
 ## 安装与版本
@@ -99,11 +99,9 @@ return Response::success(['name' => 'Jiannei']);
 | 6.x | `composer require jiannei/laravel-response "^2.0"` |
 | 5.5.x | `composer require jiannei/laravel-response "~1.8"` |
 
-使用 Laravel 13.0–13.44.0 的项目，请先升级到 13.44.1 或更高的 13.x 版本，再安装扩展包 7.x。
-
 ## 配置
 
-默认配置开箱即用。需要自定义时，运行以下命令发布 [config/response.php](config/response.php)。
+按需发布 [config/response.php](config/response.php)。
 
 ```shell
 php artisan vendor:publish --tag=response
@@ -113,15 +111,15 @@ php artisan vendor:publish --tag=response
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
-| `error_code` | `false` | 设为 `200` 或 `500` 可统一失败响应的 HTTP 状态码 |
-| `locale` | `'response'` | 数字码翻译键前缀。枚举优先使用 `enums` 分组 |
-| `exception_handler` | `true` | 设为 `false` 可保留应用原有的异常处理器 |
-| `exception` | `[]` | 将异常类映射到业务码枚举或 `false`，后者交给 Laravel 处理 |
+| `error_code` | `false` | 将失败响应的 HTTP 状态码统一设为 `200` 或 `500` |
+| `locale` | `'enums'` | 业务码和 HTTP 状态码共用的[翻译组](#本地化业务码描述) |
+| `exception_handler` | `true` | 设为 `false` 保留原异常处理器 |
+| `exception` | `[]` | 将异常映射到枚举，或用 `false` 交给 Laravel 处理 |
 | `format` | `['error' => (bool) env('APP_DEBUG', false)]` | 控制字段显隐和别名 |
 
 ### 字段显隐与别名
 
-`true` 保留原名，`false` 隐藏字段，字符串指定新名称。下例隐藏 `status`，将 `message` 改为 `msg`，分页列表改为 `data.items`。
+`true` 保留字段名，`false` 隐藏字段，字符串指定别名。
 
 ```php
 return [
@@ -135,17 +133,13 @@ return [
 
 ### Laravel Resource
 
-用 `UserResource` 控制每条记录的输出字段。需要在分页链接中保留查询参数时，先对分页器调用 `withQueryString()`，再创建 Resource 集合。
-
-配置 `format.list.data = 'items'` 后，Resource 集合与分页器的记录位于 `data.items`，默认位置为 `data.data`。空集合返回 `items: []` 和 `meta: {}`。直接传入普通空数组时仍为 `data: []`。
+上例将列表从 `data.data` 改为 `data.items`。用 `withQueryString()` 在分页链接中保留查询参数。
 
 | 分页方法 | 元数据位置 | 字段 |
 | --- | --- | --- |
 | `paginate()` | `data.meta.pagination` | `count`、`per_page`、`current_page`、`total`、`total_pages`、`links` |
 | `simplePaginate()` | `data.meta.pagination` | `count`、`per_page`、`current_page`、`links` |
 | `cursorPaginate()` | `data.meta.cursor` | `current`、`prev`、`next`、`count` |
-
-`count` 表示当前页记录数。没有上一页和下一页时，`links` 为 `{}`。
 
 #### 游标分页
 
@@ -155,15 +149,15 @@ $users = User::orderBy('id')->cursorPaginate(15);
 return Response::success(UserResource::collection($users));
 ```
 
-将 `data.meta.cursor.next` 的值作为下一次请求的 `cursor` 参数。
+请求下一页时，将 `data.meta.cursor.next` 传给 `cursor`。
 
 #### JSON:API
 
-`JsonApiResource` 及其集合沿用 Laravel 的 JSON:API 格式，无需额外包装。
+传入 `JsonApiResource` 或其集合即可保留 JSON:API 格式。
 
 ### 自定义格式化器
 
-实现 `ResponseFormatter` 接口，在 `AppServiceProvider::register()` 中绑定自定义类。门面和异常处理器共用该实现。
+让 `CustomFormat` 实现 `ResponseFormatter`，并在 `AppServiceProvider::register()` 中绑定。
 
 ```php
 $this->app->singleton(
@@ -172,9 +166,13 @@ $this->app->singleton(
 );
 ```
 
+默认响应和快捷方法会向格式化器传入 `HttpStatus` 枚举项。用 [`ResponseCode::resolve($code)`](src/Support/ResponseCode.php) 获取整数业务码、HTTP 状态码和响应状态。
+
+继承 [`Format`](src/Support/Format.php) 时，可覆写 `protected function localizedMessage(int $code): ?string`。整数和内置 `HttpStatus` 共用此方法，参数为完整整数码。业务枚举即使与 HTTP 状态码同值，也单独按类名和成员名查找译文，缺译时直接使用 HTTP 状态描述。
+
 ### 通过枚举配置异常消息
 
-在 `config/response.php` 中将异常映射到[业务码枚举](#自定义业务码)。消息取自[语言文件](#本地化业务码描述)。
+在 `config/response.php` 中将异常映射到[业务码枚举](#自定义业务码)，消息取自[语言文件](#本地化业务码描述)。
 
 ```php
 use App\Enums\ResponseEnum;
@@ -189,8 +187,6 @@ return [
 
 ## 使用
 
-以下示例沿用[快速开始](#快速开始)中的门面，除特别说明外均使用默认配置。
-
 ### 成功响应
 
 ```php
@@ -202,11 +198,11 @@ $users = User::paginate(15)->withQueryString();
 return Response::success(UserResource::collection($users));
 ```
 
-| 场景 | 传给 `Response::success()` 的数据 | 读取位置 |
+| 场景 | `Response::success()` 参数 | 读取位置 |
 | --- | --- | --- |
-| 返回全部数据 | `UserResource::collection(User::all())` | `data.data` |
-| 返回分页数据 | `UserResource::collection($users)` | `data.data`、`data.meta.pagination` |
-| 返回单条数据 | `new UserResource(User::findOrFail($id))` | `data` |
+| 全部 | `UserResource::collection(User::all())` | `data.data` |
+| 分页 | `UserResource::collection($users)` | `data.data`、`data.meta.pagination` |
+| 单条 | `new UserResource(User::findOrFail($id))` | `data` |
 
 ### 快捷方法
 
@@ -222,10 +218,12 @@ return Response::success(UserResource::collection($users));
 
 ### 失败响应
 
-`Response::fail()` 默认返回 HTTP 500。可以传入消息和业务码，例如 `404001` 的前三位决定 HTTP 状态码，响应体保留完整业务码。
+`Response::fail()` 默认返回 HTTP 500。传入[业务码枚举](#自定义业务码)时，前三位决定 HTTP 状态码。
 
 ```php
-return Response::fail('User not found', 404001);
+use App\Enums\ResponseEnum;
+
+return Response::fail('User not found', ResponseEnum::MODEL_NOT_FOUND);
 ```
 
 ```json
@@ -234,32 +232,37 @@ return Response::fail('User not found', 404001);
 
 ### 异常响应
 
-客户端发送 `Accept: application/json` 即可请求 JSON 异常响应。
+请求头加上 `Accept: application/json`。
 
-- **表单验证失败**时，默认返回 HTTP 422，`message` 为第一条验证错误。
-- **模型不存在**时，`User::findOrFail($id)` 会抛出异常。配置[异常映射](#通过枚举配置异常消息)后，响应为 HTTP 404，业务码为 `404001`。
-- **在控制器外终止请求**时，直接传入响应对象，例如 `abort(Response::errorForbidden())`。
+- 验证失败返回 HTTP 422，`message` 显示首条错误。
+- [配置异常映射](#通过枚举配置异常消息)后，`User::findOrFail($id)` 找不到记录时返回 HTTP 404 和业务码 `404001`。
+- 在控制器外用 `abort(Response::errorForbidden())` 返回 HTTP 403。
 
-**关闭调试时的 5xx 消息**　内置 JSON 异常处理器会隐藏 HTTP 5xx 异常原文。即使开启或重命名 `error`，详情也只返回 `{}`。普通异常映射前后只要有一方为 5xx，就会应用这项保护。`Retry-After` 等协议头会保留。
+关闭调试时，内置 JSON 异常处理器会隐藏映射前或映射后为 5xx 的异常原文和详情。对 HTTP 异常，映射前或映射后为 404 时也会隐藏。处理器在应用 `error_code` 覆盖之前判断，保留完整业务码和公开译文。
 
-如果曾用 `abort(503, '...')` 向客户端传递消息，请改用 `response.503` 译文、[枚举映射](#通过枚举配置异常消息)或 `abort(Response::fail('Service unavailable', 503))`。显式响应、应用自定义渲染和交回 Laravel 处理的异常由应用负责控制公开内容。
+对于这些异常，默认格式化器在 `format.error` 为 `false` 时省略详情字段，为 `true` 或别名时返回空对象，例如 `"error": {}` 或 `"details": {}`。可为 [`HttpStatus::HTTP_SERVICE_UNAVAILABLE`](#本地化业务码描述) 配置 503 提示。
 
 ### 按接口版本返回验证错误
 
-`response.exception` 的映射对所有路由生效。如果只希望 V1 返回完整的 `data.errors`，可在 `bootstrap/app.php` 顶部导入以下类型，将回调放入现有的 `withExceptions` 闭包中。示例使用下文的 [ResponseEnum](#自定义业务码)，无需开启 `format.error`。
+仅为 V1 的 422 验证错误返回 `data.errors`。在 `bootstrap/app.php` 顶部导入以下类，在 `withExceptions` 中注册回调。
 
 ```php
 use App\Enums\ResponseEnum;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 
 $exceptions->shouldRenderJsonWhen(
     fn (Request $request) => $request->is('api', 'api/*') || $request->expectsJson()
 );
 
 $exceptions->render(function (ValidationException $e, Request $request) {
-    if (! $request->is('api/v1', 'api/v1/*') || $e->response !== null || $e->status !== 422) {
+    if (
+        ! $request->is('api/v1', 'api/v1/*')
+        || $e->response !== null
+        || $e->status !== HttpStatus::HTTP_UNPROCESSABLE_ENTITY->value
+    ) {
         return null;
     }
 
@@ -270,13 +273,7 @@ $exceptions->render(function (ValidationException $e, Request $request) {
 });
 ```
 
-这里同时匹配 `/api` 和子路径，即使请求没有 `Accept` 或请求 HTML，也返回 JSON 异常响应。V1 的常规验证失败返回 HTTP 422 和业务码 `4220001`，`data.errors` 按字段保留全部提示。请确保这些提示适合公开。
-
-回调返回 `null` 时继续原有流程，保留旧接口、自定义验证状态和预构建响应。同样可以在 `AuthenticationException` 回调中仅对 V1 返回 `Response::fail(code: 4010001)`，旧接口继续返回 `401`。
-
 ### 自定义业务码
-
-用 PHP 枚举定义业务码，供控制器和异常处理器共用。
 
 ```php
 <?php
@@ -298,32 +295,35 @@ return Response::fail(code: ResponseEnum::MODEL_NOT_FOUND);
 
 ### 本地化业务码描述
 
-传入枚举项时，默认格式化器按 `enums.<完整类名>.<枚举项名称>` 查找译文，与 `jiannei/laravel-enum` 的默认 `description()` 共用 `lang/zh_CN/enums.php`。原生 `BackedEnum` 也适用，无需安装额外依赖或登记枚举类。
+业务码和内置的 [`HttpStatus`](src/Enums/HttpStatus.php) 共用 `lang/zh_CN/enums.php`。按枚举类分组，用 `->name` 作键，与 `jiannei/laravel-enum` 的默认译文格式一致。
 
 ```php
+<?php
+
 use App\Enums\ResponseEnum;
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 
 return [
     ResponseEnum::class => [
-        'MODEL_NOT_FOUND' => '数据未找到',
-        'VALIDATION_FAILED' => '验证失败',
+        ResponseEnum::MODEL_NOT_FOUND->name => '数据未找到',
+        ResponseEnum::VALIDATION_FAILED->name => '验证失败',
+    ],
+    HttpStatus::class => [
+        HttpStatus::HTTP_NOT_FOUND->name => '未找到资源',
+        HttpStatus::HTTP_SERVICE_UNAVAILABLE->name => '服务暂不可用',
     ],
 ];
 ```
 
-语言为 `zh_CN` 时，`Response::fail(code: ResponseEnum::MODEL_NOT_FOUND)` 和上面的模型异常映射都返回「数据未找到」。如果只使用枚举，维护这份译文即可。
+调用时直接传枚举项。快捷方法使用对应的 `HttpStatus`，未映射的 HTTP 异常按状态码匹配该枚举。
 
-直接传入 `404001` 或整数枚举的 `->value` 时，只查数字键。默认在 `lang/zh_CN/response.php` 中以完整业务码为键添加译文。
+| 调用 | `code` | `message`（`zh_CN`） |
+| --- | --- | --- |
+| `Response::fail(code: ResponseEnum::MODEL_NOT_FOUND)` | 404001 | 数据未找到 |
+| `Response::errorNotFound()` | 404 | 未找到资源 |
+| `Response::localize(HttpStatus::HTTP_SERVICE_UNAVAILABLE)` | 503 | 服务暂不可用 |
 
-```php
-return [
-    404001 => '资源不存在',
-];
-```
-
-显式非空消息优先。传入枚举时，先按 Laravel 的当前语言和回退语言查找枚举键，再尝试数字键。找不到译文时使用 HTTP 状态描述。上例中两种调用的 HTTP 状态均为 404，响应体的 `code` 均为整数 `404001`。
-
-从 7.2 升级时，若两处译文不同，请确认枚举译文适合对外展示。仍要沿用数字译文时可传入整数码。格式化器直接读取语言键，不调用自定义 `description()` 方法。
+显式传入的非空消息优先。Laravel 在当前语言和回退语言中都找不到对应的枚举译文时，使用 HTTP 状态描述。
 
 ## 相关链接
 

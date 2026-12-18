@@ -4,8 +4,8 @@ return [
     // Keep the HTTP status derived from the business code, or force failures to 200 or 500.
     'error_code' => false,
 
-    // Numeric translation key prefix. Enum cases first use enums.<class>.<case>.
-    'locale' => 'response',
+    // Translation group shared by business enums and HttpStatus.
+    'locale' => 'enums',
 
     // Set to false to keep the application's exception handler.
     'exception_handler' => true,

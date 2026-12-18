@@ -19,6 +19,7 @@ use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
 use Jiannei\Response\Laravel\Http\Exceptions\Handler;
 use Jiannei\Response\Laravel\Support\ExceptionRuleResolver;
 use Jiannei\Response\Laravel\Support\Format;
+use Jiannei\Response\Laravel\Support\ResponseCode;
 use Jiannei\Response\Laravel\Support\ResponseFields;
 
 class LaravelServiceProvider extends ServiceProvider
@@ -28,8 +29,9 @@ class LaravelServiceProvider extends ServiceProvider
     {
         $this->setupConfig();
 
-        if (! in_array(Config::get('response.error_code'), [false, 200, 500], true)) {
-            throw new InvalidArgumentException('response.error_code must be false, 200 or 500.');
+        if (! in_array(Config::get('response.error_code'), [false, ...ResponseCode::ERROR_STATUS_OVERRIDES], true)) {
+            $allowed = implode(' or ', ResponseCode::ERROR_STATUS_OVERRIDES);
+            throw new InvalidArgumentException("response.error_code must be false, {$allowed}.");
         }
 
         Config::string('response.locale');

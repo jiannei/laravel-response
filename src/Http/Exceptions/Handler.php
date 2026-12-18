@@ -20,6 +20,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Support\ExceptionRuleResolver;
 use Jiannei\Response\Laravel\Support\ResponseCode;
 use Jiannei\Response\Laravel\Support\ResponseFields;
@@ -73,12 +74,13 @@ class Handler extends LaravelHandler
     protected function unauthenticated($request, AuthenticationException $exception): Response|JsonResponse|RedirectResponse
     {
         if ($this->shouldReturnJson($request, $exception)) {
-            return $this->exceptionResponse($exception) ?? response()->json(['message' => $exception->getMessage()], 401);
+            return $this->exceptionResponse($exception)
+                ?? response()->json(['message' => $exception->getMessage()], HttpStatus::HTTP_UNAUTHORIZED->value);
         }
 
         $redirect = $exception->redirectTo($request);
 
-        return $redirect ? redirect()->guest($redirect) : response()->noContent(401);
+        return $redirect ? redirect()->guest($redirect) : response()->noContent(HttpStatus::HTTP_UNAUTHORIZED->value);
     }
 
     private function exceptionResponse(Throwable $e): ?JsonResponse
@@ -107,34 +109,56 @@ class Handler extends LaravelHandler
     /** @return array{int, string, array<string, mixed>|null} */
     private function exceptionDefaults(Throwable $e, ?BackedEnum $rule): array
     {
+        $code = match (true) {
+            $e instanceof ValidationException => $e->status,
+            $e instanceof AuthenticationException => HttpStatus::HTTP_UNAUTHORIZED->value,
+            $e instanceof HttpExceptionInterface => $e->getStatusCode(),
+            default => HttpStatus::HTTP_INTERNAL_SERVER_ERROR->value,
+        };
+
+        // Check both statuses before reading any exception messages or validation errors.
+        if (! Config::get('app.debug') && $this->shouldHideException($e, $code, $rule)) {
+            return [$code, '', null];
+        }
+
         $fields = ResponseFields::aliases();
         $useMessage = $rule === null && isset($fields['message']);
         $showError = isset($fields['error']);
 
         if ($e instanceof ValidationException) {
             return [
-                $e->status,
+                $code,
                 $useMessage ? (string) $e->validator->errors()->first() : '',
                 $showError ? $e->errors() : null,
             ];
         }
 
         if ($e instanceof AuthenticationException) {
-            return [401, $useMessage ? $e->getMessage() : '', null];
+            return [$code, $useMessage ? $e->getMessage() : '', null];
         }
 
-        $http = $e instanceof HttpExceptionInterface;
-        $code = $http ? $e->getStatusCode() : 500;
-
-        // Laravel can include the original HTTP message in the details even outside debug mode.
-        if (! Config::get('app.debug') && (
-            intdiv($code, 100) === 5 || ($rule !== null && ResponseCode::resolve($rule)[2] === 'fail')
-        )) {
-            return [$code, '', null];
-        }
-
-        $message = $useMessage && $http && $code !== 404 ? $e->getMessage() : '';
+        $message = $useMessage && $e instanceof HttpExceptionInterface && $code !== HttpStatus::HTTP_NOT_FOUND->value
+            ? $e->getMessage()
+            : '';
 
         return [$code, $message, $showError ? $this->convertExceptionToArray($e) : null];
+    }
+
+    private function shouldHideException(Throwable $e, int $code, ?BackedEnum $rule): bool
+    {
+        if (ResponseCode::isServerError($code)) {
+            return true;
+        }
+
+        $mappedCode = null;
+        if ($rule !== null) {
+            [, $mappedCode, $status] = ResponseCode::resolve($rule);
+            if ($status === 'fail') {
+                return true;
+            }
+        }
+
+        return $e instanceof HttpExceptionInterface
+            && in_array(HttpStatus::HTTP_NOT_FOUND->value, [$code, $mappedCode], true);
     }
 }

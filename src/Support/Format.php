@@ -19,6 +19,7 @@ use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Lang;
 use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Support\Traits\TransformsResponseData;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
@@ -33,11 +34,11 @@ class Format implements ResponseFormatter
     public function make(
         mixed $data = null,
         string $message = '',
-        int|BackedEnum $code = 200,
+        int|BackedEnum $code = HttpStatus::HTTP_OK,
         array|object|null $error = null,
     ): JsonResponse {
         [$value, $httpCode, $status] = ResponseCode::resolve($code);
-        if (in_array($httpCode, [204, 205], true)) {
+        if (in_array($httpCode, ResponseCode::BODYLESS_STATUSES, true)) {
             return (new JsonResponse(status: $httpCode))->setContent('');
         }
 
@@ -53,8 +54,9 @@ class Format implements ResponseFormatter
             'code' => $value,
             'message' => $message !== ''
                 ? $message
-                : fn () => $this->enumMessage($code)
-                    ?? $this->localizedMessage($value)
+                : fn () => (is_int($code) || $code instanceof HttpStatus
+                    ? $this->localizedMessage($value)
+                    : $this->enumMessage($code))
                     ?? HttpResponse::$statusTexts[$httpCode]
                     ?? '',
             'data' => is_object($data) ? fn () => $this->transformObject($data) : ($data ?? (object) []),
@@ -62,7 +64,7 @@ class Format implements ResponseFormatter
         ], $aliases);
 
         $override = Config::get('response.error_code');
-        if ($status !== 'success' && in_array($override, [200, 500], true)) {
+        if ($status !== 'success' && in_array($override, ResponseCode::ERROR_STATUS_OVERRIDES, true)) {
             $httpCode = $override;
         }
 
@@ -77,23 +79,18 @@ class Format implements ResponseFormatter
         return $response;
     }
 
-    private function enumMessage(int|BackedEnum $code): ?string
-    {
-        return $code instanceof BackedEnum
-            ? $this->translation('enums.'.$code::class.'.'.$code->name)
-            : null;
-    }
-
     protected function localizedMessage(int $code): ?string
     {
-        $locale = Config::get('response.locale');
-        $locale = is_string($locale) && $locale !== '' ? $locale : 'response';
+        $status = HttpStatus::tryFrom($code);
 
-        return $this->translation("{$locale}.{$code}");
+        return $status === null ? null : $this->enumMessage($status);
     }
 
-    private function translation(string $key): ?string
+    private function enumMessage(BackedEnum $case): ?string
     {
+        $group = Config::get('response.locale');
+        $group = is_string($group) && $group !== '' ? $group : 'enums';
+        $key = $group.'.'.$case::class.'.'.$case->name;
         $translation = Lang::has($key) ? Lang::get($key) : null;
 
         return is_string($translation) ? $translation : null;

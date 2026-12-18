@@ -11,7 +11,9 @@
 
 use Illuminate\Pagination\LengthAwarePaginator;
 use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Support\Facades\Response;
+use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Support\Format as CustomFormat;
 
 uses()->beforeEach(function () {
@@ -24,7 +26,7 @@ uses()->beforeEach(function () {
 test('custom formatter can add fields only to the outer envelope', function () {
     $response = Response::success(new LengthAwarePaginator([1], 1, 15, 1));
 
-    expect($response->status())->toEqual(200)
+    expect($response->status())->toEqual(HttpStatus::HTTP_OK->value)
         ->and($response->getData(true))->toHaveKey('extra')
         ->and($response->getData(true)['extra'])->toHaveKey('time')
         ->and($response->getData(true)['data'])->not->toHaveKey('extra');
@@ -34,9 +36,40 @@ test('custom formatter can hide and alias fields', function () {
     $data = Response::success()->getData(true);
 
     expect($data)->toMatchArray([
-        'code' => 200,
+        'code' => HttpStatus::HTTP_OK->value,
         'data' => [],
         'msg' => '操作成功',
     ])->not->toHaveKey('status')
         ->not->toHaveKey('error');
+});
+
+enum CatalogError: int
+{
+    case Missing = HttpStatus::HTTP_NOT_FOUND->value;
+}
+
+test('custom localization handles integers and HTTP shortcuts without intercepting business enums', function () {
+    $this->app->instance(ResponseFormatter::class, new class extends Format
+    {
+        #[Override]
+        protected function localizedMessage(int $code): string
+        {
+            return "custom-{$code}";
+        }
+    });
+
+    expect(Response::ok()->getData()->msg)->toBe('custom-200')
+        ->and(Response::success(code: 200)->getData()->msg)->toBe('custom-200')
+        ->and(Response::created()->getData()->msg)->toBe('custom-201')
+        ->and(Response::fail()->getData()->msg)->toBe('custom-500')
+        ->and(Response::errorNotFound()->getData()->msg)->toBe('custom-404')
+        ->and(Response::fail(code: 404)->getData()->msg)->toBe('custom-404')
+        ->and(Response::localize(HttpStatus::HTTP_NOT_FOUND)->getData()->msg)->toBe('custom-404')
+        ->and(Response::localize(404001)->getData()->msg)->toBe('custom-404001')
+        ->and(Response::errorNotFound('0')->getData()->msg)->toBe('0');
+    $this->getJson('/missing')->assertNotFound()->assertJsonPath('msg', 'custom-404');
+
+    expect(Response::fail(code: CatalogError::Missing)->getData()->msg)->toBe('Not Found');
+    app('translator')->addLines(['enums.'.CatalogError::class.'.Missing' => '商品不存在'], 'zh_CN');
+    expect(Response::fail(code: CatalogError::Missing)->getData()->msg)->toBe('商品不存在');
 });
