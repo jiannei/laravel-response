@@ -15,6 +15,7 @@ use Illuminate\Http\Resources\Json\ResourceCollection;
 
 class UserCollection extends ResourceCollection
 {
+    #[\Override]
     public function toArray($request)
     {
         return $this->collection->map(function ($item) {

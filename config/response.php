@@ -1,69 +1,22 @@
 <?php
 
-use Illuminate\Auth\AuthenticationException;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
-use Illuminate\Validation\ValidationException;
-use Jiannei\Response\Laravel\Support\Format;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
-
-/*
- * This file is part of the jiannei/laravel-response.
- *
- * (c) Jiannei <jiannei@sinan.fun>
- *
- * This source file is subject to the MIT license that is bundled
- * with this source code in the file LICENSE.
- */
-
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | Set the http status code when the response fails
-    |--------------------------------------------------------------------------
-    |
-    | the reference options are false, 200, 500
-    |
-    | false, stricter http status codes such as 404, 401, 403, 500, etc. will be returned
-    | 200, All failed responses will also return a 200 status code
-    | 500, All failed responses return a 500 status code
-    |
-    | Successful responses always keep the first three digits of their business code.
-    */
-
+    // Keep the HTTP status derived from the business code, or force failures to 200 or 500.
     'error_code' => false,
 
-    // JSON encoding options used for every response. Exception rules can override this with `options`.
-    'encoding_options' => JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
+    // Translation key prefix, e.g. lang/zh_CN/response.php.
+    'locale' => 'response',
 
-    // lang/zh_CN/enums.php
-    'locale' => 'enums', // enums.\Jiannei\Enum\Laravel\Support\Enums\HttpStatusCode::class
+    // Set to false to keep the application's exception handler.
+    'exception_handler' => true,
 
-    //  You can set some attributes (eg:code/message/error/header/options) for the exception, and it will override the default attributes of the exception
-    'exception' => [
-        ValidationException::class => [
-            'code' => 422,
-        ],
-        AuthenticationException::class => [
-        ],
-        NotFoundHttpException::class => [
-            'message' => '',
-        ],
-        ModelNotFoundException::class => [
-            'message' => '',
-        ],
-    ],
+    // Map exception classes or interfaces to 4xx/5xx enums, or false for Laravel's handling.
+    'exception' => [],
 
-    // Any key that returns data exists supports custom aliases and display.
+    // Use true to keep a field, false to hide it, or a non-numeric name without dots.
+    // Configure status, code, message, data and error here, and list fields separately.
     'format' => [
-        'class' => Format::class, // must extend Jiannei\Response\Laravel\Support\Format
-        'config' => [
-            // key => config
-            'status' => ['alias' => 'status', 'show' => true],
-            'code' => ['alias' => 'code', 'show' => true],
-            'message' => ['alias' => 'message', 'show' => true],
-            'error' => ['alias' => 'error', 'show' => (bool) env('APP_DEBUG', false)],
-            'data' => ['alias' => 'data', 'show' => true],
-            'data.data' => ['alias' => 'data.data', 'show' => true], // e.g. data.rows, data.items, data.list
-        ],
+        'error' => (bool) env('APP_DEBUG', false),
+        // 'list' => ['data' => 'items', 'meta' => 'info'],
     ],
 ];

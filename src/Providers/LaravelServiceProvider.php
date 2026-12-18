@@ -12,42 +12,38 @@
 namespace Jiannei\Response\Laravel\Providers;
 
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
+use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
 use Jiannei\Response\Laravel\Http\Exceptions\Handler;
+use Jiannei\Response\Laravel\Support\ExceptionRuleResolver;
 use Jiannei\Response\Laravel\Support\Format;
+use Jiannei\Response\Laravel\Support\ResponseFields;
 
 class LaravelServiceProvider extends ServiceProvider
 {
-    public function register()
+    #[\Override]
+    public function register(): void
     {
         $this->setupConfig();
 
-        $this->app->singleton(
-            ExceptionHandler::class,
-            Handler::class
-        );
+        if (! in_array(Config::get('response.error_code'), [false, 200, 500], true)) {
+            throw new InvalidArgumentException('response.error_code must be false, 200 or 500.');
+        }
 
-        $this->app->singleton(Format::class, function ($app) {
-            $config = $app->config->get('response', []);
-            $config = is_array($config) ? $config : [];
+        Config::string('response.locale');
+        ResponseFields::validate();
 
-            $format = is_array($config['format'] ?? null) ? $config['format'] : [];
-            $class = $format['class'] ?? Format::class;
+        if (Config::boolean('response.exception_handler')) {
+            ExceptionRuleResolver::validate(Config::array('response.exception'));
+            $this->app->singleton(ExceptionHandler::class, Handler::class);
+        }
 
-            if (! is_string($class) || ! class_exists($class) || ! is_a($class, Format::class, true)) {
-                throw new InvalidArgumentException(sprintf(
-                    'Invalid response formatter [%s]; it must extend [%s].',
-                    is_string($class) ? $class : get_debug_type($class),
-                    Format::class
-                ));
-            }
-
-            return new $class($config);
-        });
+        $this->app->singletonIf(ResponseFormatter::class, Format::class);
     }
 
-    protected function setupConfig(): void
+    private function setupConfig(): void
     {
         $path = dirname(__DIR__, 2).'/config/response.php';
 
@@ -55,6 +51,6 @@ class LaravelServiceProvider extends ServiceProvider
             $this->publishes([$path => config_path('response.php')], 'response');
         }
 
-        $this->mergeConfigFrom($path, 'response');
+        $this->replaceConfigRecursivelyFrom($path, 'response');
     }
 }

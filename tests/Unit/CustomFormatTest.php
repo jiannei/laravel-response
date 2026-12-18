@@ -9,31 +9,25 @@
  * with this source code in the file LICENSE.
  */
 
+use Illuminate\Pagination\LengthAwarePaginator;
+use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
 use Jiannei\Response\Laravel\Support\Facades\Response;
-use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Support\Format as CustomFormat;
 
 uses()->beforeEach(function () {
     $this->useResponseConfig([
-        'format' => [
-            'class' => CustomFormat::class,
-            'config' => [
-                'status' => ['alias' => 'status', 'show' => false],
-                'code' => ['alias' => 'code', 'show' => true],
-                'message' => ['alias' => 'msg', 'show' => true],
-                'error' => ['alias' => 'error', 'show' => false],
-                'data' => ['alias' => 'data', 'show' => true],
-            ],
-        ],
+        'format' => ['status' => false, 'code' => true, 'message' => 'msg', 'error' => false],
     ]);
+    $this->app->singleton(ResponseFormatter::class, CustomFormat::class);
 })->in(__FILE__);
 
-test('custom formatter can add fields', function () {
-    $response = Response::success();
+test('custom formatter can add fields only to the outer envelope', function () {
+    $response = Response::success(new LengthAwarePaginator([1], 1, 15, 1));
 
     expect($response->status())->toEqual(200)
         ->and($response->getData(true))->toHaveKey('extra')
-        ->and($response->getData(true)['extra'])->toHaveKey('time');
+        ->and($response->getData(true)['extra'])->toHaveKey('time')
+        ->and($response->getData(true)['data'])->not->toHaveKey('extra');
 });
 
 test('custom formatter can hide and alias fields', function () {
@@ -45,13 +39,4 @@ test('custom formatter can hide and alias fields', function () {
         'msg' => '操作成功',
     ])->not->toHaveKey('status')
         ->not->toHaveKey('error');
-});
-
-test('invalid formatter class is rejected', function () {
-    $this->useResponseConfig([
-        'format' => ['class' => stdClass::class],
-    ]);
-
-    expect(fn () => app(Format::class))
-        ->toThrow(InvalidArgumentException::class, 'Invalid response formatter');
 });

@@ -9,22 +9,19 @@
  * with this source code in the file LICENSE.
  */
 
+use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Contracts\Support\Jsonable;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 
-function formatWith(array $config = []): Format
-{
-    return new Format(array_replace_recursive([
-        'locale' => 'enums.'.ResponseEnum::class,
-        'error_code' => false,
-        'format' => ['config' => []],
-    ], $config));
-}
-
 test('make builds the response envelope', function () {
-    $response = formatWith()->make(['name' => 'Jiannei']);
+    $response = (new Format)->make(['name' => 'Jiannei']);
 
     expect($response->status())->toEqual(200)
         ->and($response->getData(true))->toMatchArray([
@@ -39,7 +36,7 @@ test('make builds the response envelope', function () {
 test('make carries the error payload', function () {
     $errors = ['email' => ['The email field is required.']];
 
-    $response = formatWith()->make(message: 'Validation failed', code: 422, error: $errors);
+    $response = (new Format)->make(message: 'Validation failed', code: 422, error: $errors);
 
     expect($response->status())->toEqual(422)
         ->and($response->getData(true))->toMatchArray([
@@ -51,19 +48,19 @@ test('make carries the error payload', function () {
 });
 
 test('empty error is encoded as an object', function () {
-    $response = formatWith()->make();
+    $response = (new Format)->make();
 
     expect($response->getData(true)['error'])->toEqual([])
         ->and($response->getContent())->toContain('"error":{}');
 });
 
 test('error field is visible in debug mode by default', function () {
-    expect(config('response.format.config.error.show'))->toBeTrue();
+    expect(config('response.format.error'))->toBeTrue();
 });
 
 test('error field is omitted when the error field is hidden', function () {
     $this->useResponseConfig([
-        'format' => ['config' => ['error' => ['show' => false]]],
+        'format' => ['error' => false],
     ]);
 
     $success = Response::success();
@@ -75,17 +72,13 @@ test('error field is omitted when the error field is hidden', function () {
 });
 
 test('fields can be hidden and aliased', function () {
-    $format = formatWith([
-        'format' => [
-            'config' => [
-                'status' => ['alias' => 'status', 'show' => false],
-                'message' => ['alias' => 'msg', 'show' => true],
-                'error' => ['alias' => 'error', 'show' => false],
-            ],
-        ],
-    ]);
+    config(['response.format' => [
+        'status' => false,
+        'message' => 'msg',
+        'error' => false,
+    ]]);
 
-    $data = $format->make()->getData(true);
+    $data = (new Format)->make()->getData(true);
 
     expect($data)->toMatchArray([
         'code' => 200,
@@ -95,53 +88,143 @@ test('fields can be hidden and aliased', function () {
         ->not->toHaveKey('error');
 });
 
-test('nested data alias is applied before its parent alias', function () {
-    $format = formatWith([
-        'format' => [
-            'config' => [
-                'data' => ['alias' => 'payload', 'show' => true],
-                'data.data' => ['alias' => 'data.rows', 'show' => true],
-            ],
-        ],
-    ]);
+test('paginator aliases are local to their level', function () {
+    config(['response.format' => [
+        'data' => 'payload',
+        'list' => ['data' => 'rows', 'meta' => 'info'],
+    ]]);
 
     $paginator = new LengthAwarePaginator([['id' => 1], ['id' => 2]], 2, 15, 1, ['path' => '/']);
-    $data = $format->make($paginator)->getData(true);
+    $data = (new Format)->make($paginator)->getData(true);
 
     expect($data)->toHaveKey('payload')
         ->not->toHaveKey('data')
         ->and($data['payload']['rows'])->toHaveCount(2)
-        ->and($data['payload']['meta'])->toHaveKey('pagination');
+        ->and($data['payload']['info'])->toHaveKey('pagination');
+});
+
+test('collection aliases leave business fields and input objects intact', function () {
+    config(['response.format' => ['list' => ['data' => 'list', 'meta' => 'info']]]);
+    $format = new Format;
+    $row = ['data' => [1], 'list' => [2], 'meta' => 'original'];
+    $object = new ArrayObject($row);
+
+    foreach ([$row, $object, (object) $row, new JsonResource($row), collect($row)] as $input) {
+        expect($format->make($input)->getData(true)['data'])->toBe($row);
+    }
+    expect($object->getArrayCopy())->toBe($row);
+
+    $collection = JsonResource::collection([$row])->additional(['source' => 'items']);
+    expect($format->make($collection)->getData(true)['data'])->toBe([
+        'list' => [$row],
+        'info' => ['source' => 'items'],
+    ]);
+});
+
+test('hidden messages never trigger translation', function () {
+    config(['response.format.message' => false]);
+    $format = new class extends Format
+    {
+        #[Override]
+        protected function localizedMessage(int $code): string
+        {
+            throw new LogicException('Hidden messages should not be translated.');
+        }
+    };
+
+    expect($format->make()->getData(true))->not->toHaveKey('message');
+});
+
+test('hidden data and list items never serialize', function () {
+    $item = new class implements Arrayable
+    {
+        public function toArray(): array
+        {
+            throw new LogicException('Hidden items should not be converted.');
+        }
+    };
+    $page = new LengthAwarePaginator([$item], 1, 15, 1);
+    $format = new Format;
+
+    config(['response.format' => ['data' => false, 'list' => ['data' => 'list']]]);
+    expect($format->make($item)->getData(true))->not->toHaveKey('data')
+        ->and($format->make($page)->getData(true))->not->toHaveKey('data');
+
+    config(['response.format' => ['list' => ['data' => false]]]);
+    expect($format->make($page)->getData(true)['data']['meta']['pagination']['count'])->toBe(1);
+});
+
+test('hidden collection fields skip resource callbacks', function () {
+    $collection = new class(collect()) extends ResourceCollection
+    {
+        public function toArray($request): array
+        {
+            throw new LogicException('Hidden items');
+        }
+
+        public function with($request): array
+        {
+            throw new LogicException('Hidden metadata');
+        }
+    };
+    config(['response.format' => ['list' => ['data' => false, 'meta' => false]]]);
+    expect((new Format)->make($collection)->getData()->data)->toBeInstanceOf(stdClass::class);
+});
+
+test('plain objects use JSON serialization even if they declare a toArray method', function () {
+    $private = new class
+    {
+        public int $id = 1;
+
+        private function toArray(): array
+        {
+            return [];
+        }
+    };
+    $custom = new class implements JsonSerializable
+    {
+        public function toArray(string $key): array
+        {
+            return [$key => 1];
+        }
+
+        public function jsonSerialize(): array
+        {
+            return ['id' => 2];
+        }
+    };
+
+    expect(Response::success($private)->getData(true)['data'])->toBe(['id' => 1])
+        ->and(Response::success($custom)->getData(true)['data'])->toBe(['id' => 2]);
 });
 
 test('nested fields can be hidden', function () {
-    $format = formatWith([
-        'format' => [
-            'config' => [
-                'data.data' => ['alias' => 'data.data', 'show' => false],
-            ],
-        ],
-    ]);
+    config(['response.format' => ['list' => ['data' => false]]]);
 
     $paginator = new LengthAwarePaginator([['id' => 1], ['id' => 2]], 2, 15, 1, ['path' => '/']);
-    $data = $format->make($paginator)->getData(true);
+    $data = (new Format)->make($paginator)->getData(true);
 
     expect($data['data'])->not->toHaveKey('data')
         ->and($data['data'])->toHaveKey('meta');
 });
 
 test('error_code only overrides failed responses', function () {
-    $fail500 = formatWith(['error_code' => 500]);
-    $fail200 = formatWith(['error_code' => 200]);
+    $format = new Format;
 
-    expect($fail500->make(code: 200)->status())->toEqual(200)
-        ->and($fail500->make(code: 500)->status())->toEqual(500)
-        ->and($fail200->make(code: 500)->status())->toEqual(200)
-        ->and($fail200->make(code: 400)->status())->toEqual(200);
+    config(['response.error_code' => 500]);
+    expect($format->make(code: 200)->status())->toBe(200)
+        ->and($format->make(code: 201001)->status())->toBe(201)
+        ->and($format->make(code: 422001)->getData()->status)->toBe('error')
+        ->and($format->make(code: 422001)->status())->toBe(500)
+        ->and($format->make(code: 500)->status())->toBe(500);
+
+    config(['response.error_code' => 200]);
+    expect($format->make(code: 500)->status())->toBe(200)
+        ->and($format->make(code: 400)->status())->toBe(200);
 });
 
 test('business code drives status and localized message', function () {
-    $response = formatWith()->make(code: ResponseEnum::CLIENT_PARAMETER_ERROR);
+    $response = (new Format)->make(code: ResponseEnum::CLIENT_PARAMETER_ERROR);
 
     expect($response->status())->toEqual(400)
         ->and($response->getData(true))->toMatchArray([
@@ -152,7 +235,7 @@ test('business code drives status and localized message', function () {
 });
 
 test('non-2xx successful business codes fall back to http 200', function () {
-    $format = formatWith();
+    $format = new Format;
 
     expect($format->make(code: 100001)->status())->toBe(200)
         ->and($format->make(code: 300001)->status())->toBe(200)
@@ -163,39 +246,324 @@ test('non-2xx successful business codes fall back to http 200', function () {
 test('pagination count reflects the current page items', function () {
     $paginator = new LengthAwarePaginator([['id' => 16], ['id' => 17]], 40, 15, 2, ['path' => '/']);
 
-    $pagination = formatWith()->make($paginator)->getData(true)['data']['meta']['pagination'];
+    $pagination = (new Format)->make($paginator)->getData(true)['data']['meta']['pagination'];
 
     expect($pagination['count'])->toBe(2)
         ->and($pagination['total'])->toBe(40)
         ->and($pagination['current_page'])->toBe(2);
 });
 
-test('empty scalar data is encoded as an empty object', function () {
-    $format = formatWith();
+test('messages use the response language file by default and allow custom prefixes', function () {
+    app('translator')->addLines(['custom.codes.200' => 'Custom'], 'zh_CN');
 
-    foreach ([0, false, '', null] as $data) {
-        $response = $format->make($data, 'message');
+    expect(config('response.locale'))->toBe('response')
+        ->and(Response::ok()->getData()->message)->toBe('操作成功');
 
-        expect($response->getContent())->toContain('"data":{}')
-            ->and($response->getData(true)['data'])->toBe([]);
-    }
+    config(['response.locale' => '']);
+    expect(Response::ok()->getData()->message)->toBe('操作成功');
+
+    config(['response.locale' => 'custom.codes']);
+    expect(Response::ok()->getData()->message)->toBe('Custom');
 });
 
 test('plain objects stay objects in the data field', function () {
-    $response = formatWith()->make((object) ['a' => 1], 'message');
+    $response = (new Format)->make((object) ['a' => 1], 'message');
 
     expect($response->getContent())->toContain('"data":{"a":1}');
 });
 
-test('missing localized message is an empty string', function () {
-    $response = formatWith()->make(code: 500);
+test('missing translations use the HTTP status resolved from the business code', function (int $code, string $expected) {
+    config(['response.locale' => 'untranslated']);
 
-    expect($response->getData(true)['message'])->toBe('');
+    expect(Response::localize($code)->getData()->message)->toBe($expected);
+})->with([
+    'standard success' => [200, 'OK'],
+    'extended created' => [201001, 'Created'],
+    'extended no content uses HTTP 200' => [204001, 'OK'],
+    'custom success uses HTTP 200' => [300001, 'OK'],
+    'unknown HTTP status' => [599001, ''],
+]);
+
+test('explicit messages and exact translations take precedence over the HTTP description', function () {
+    app('translator')->addLines(['response.500' => '操作失败'], 'zh_CN');
+
+    expect(Response::fail('0')->getData()->message)->toBe('0')
+        ->and(Response::fail()->getData()->message)->toBe('操作失败')
+        ->and(Response::fail(code: 500999)->getData()->message)->toBe('Internal Server Error');
 });
 
-test('chinese messages are not unicode escaped', function () {
-    $response = formatWith()->make(message: '操作成功');
+test('Laravel fallback translations and deliberately empty strings take precedence over HTTP descriptions', function () {
+    app('translator')->setFallback('en');
+    app('translator')->addLines(['response.404' => 'Missing resource'], 'en');
+    app('translator')->addLines(['response.403' => ''], 'zh_CN');
 
-    expect($response->getContent())->toContain('操作成功')
+    expect(Response::errorNotFound()->getData()->message)->toBe('Missing resource')
+        ->and(Response::errorForbidden()->getData()->message)->toBe('');
+});
+
+test('JSON preserves Unicode and slashes', function () {
+    $response = (new Format)->make(['url' => 'https://example.com/test'], '操作成功');
+
+    expect($response->getContent())->toContain('操作成功', 'https://example.com/test')
         ->and($response->getContent())->not->toContain('\u64cd');
 });
+
+enum StringResponseCode: string
+{
+    case Valid = '422001';
+    case Invalid = 'INVALID';
+    case Overflow = '9999999999999999999999999999';
+}
+
+test('string enums must represent integer business codes', function () {
+    expect(Response::fail(code: StringResponseCode::Valid)->status())->toBe(422)
+        ->and(fn () => Response::fail(code: StringResponseCode::Invalid))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => Response::fail(code: StringResponseCode::Overflow))->toThrow(InvalidArgumentException::class);
+});
+
+test('responses preserve scalar values and distinguish empty lists from omitted data', function () {
+    foreach ([0, '0', false, true, '', 'text', 2.5, []] as $value) {
+        expect(Response::success($value)->getData()->data)->toBe($value);
+    }
+
+    expect(Response::success()->getData()->data)->toBeInstanceOf(stdClass::class)
+        ->and(Response::success(null)->getData()->data)->toBeInstanceOf(stdClass::class)
+        ->and(Response::created()->getData()->data)->toBeInstanceOf(stdClass::class);
+});
+
+test('empty pages keep the list and pagination metadata', function () {
+    $page = new LengthAwarePaginator([], 0, 15, 1, ['path' => '/']);
+    $payload = Response::success($page)->getData()->data;
+
+    expect($payload->data)->toBe([])
+        ->and($payload->meta->pagination->count)->toBe(0)
+        ->and($payload->meta->pagination->links)->toBeInstanceOf(stdClass::class);
+});
+
+test('paginators expose items and delegate custom row filtering to resources', function () {
+    $page = new class([['id' => 1, 'private' => true]], 1, 15, 1) extends LengthAwarePaginator
+    {
+        #[Override]
+        public function toArray(): array
+        {
+            throw new LogicException('Only the pagination contract should be used.');
+        }
+    };
+    $resource = new class(null) extends JsonResource
+    {
+        #[Override]
+        public function toArray(Request $request): array
+        {
+            return ['custom' => $this->resource['id']];
+        }
+    };
+
+    expect(Response::success($page)->getData(true)['data']['data'])->toBe($page->items())
+        ->and(Response::success($resource::collection($page))->getData(true)['data']['data'])->toBe([['custom' => 1]]);
+});
+
+test('resource metadata combines with and additional on collections', function () {
+    $collection = new class(collect([collect(['id' => 1])])) extends ResourceCollection
+    {
+        public function with($request): array
+        {
+            return ['info' => ['source' => 'with', 'extra' => true, 'tags' => ['a', 'b']]];
+        }
+    };
+    $collection->additional(['info' => ['source' => 'additional', 'tags' => ['c']]]);
+
+    expect(Response::success($collection)->getData(true)['data']['meta']['info'])
+        ->toBe(['source' => 'additional', 'extra' => true, 'tags' => ['c', 'b']]);
+});
+
+test('last page includes only the previous page link', function () {
+    $page = new LengthAwarePaginator([['id' => 16]], 16, 15, 2, ['path' => '/users']);
+    $payload = Response::success($page)->getData(true)['data'];
+
+    expect($payload['data'])->toBe([['id' => 16]])
+        ->and($payload['meta']['pagination']['links'])->toBe(['previous' => '/users?page=1']);
+});
+
+test('missing response translations do not trigger application missing-key handlers', function () {
+    app('translator')->handleMissingKeysUsing(fn () => throw new LogicException('Unexpected lookup'));
+
+    expect(Response::fail(code: 500)->getData()->message)->toBe('Internal Server Error');
+});
+
+test('an alias can reuse a hidden field name regardless of configuration order', function () {
+    config(['response.format' => [
+        'status' => 'message',
+        'message' => false,
+    ]]);
+
+    expect((new Format)->make(message: 'hidden')->getData(true))
+        ->toHaveKey('message', 'success')->not->toHaveKey('status');
+});
+
+test('swapping sibling aliases preserves both original values', function () {
+    config(['response.format' => [
+        'message' => 'status',
+        'status' => 'message',
+    ]]);
+
+    expect((new Format)->make(message: 'ok')->getData(true))
+        ->toHaveKey('status', 'ok')->toHaveKey('message', 'success');
+});
+
+test('JSON serialization takes precedence for data, errors, collections and paginated items', function () {
+    $row = new class implements Arrayable, JsonSerializable
+    {
+        public function toArray(): array
+        {
+            throw new LogicException('Use the JSON representation.');
+        }
+
+        public function jsonSerialize(): array
+        {
+            return ['id' => 1];
+        }
+    };
+
+    $expected = ['id' => 1];
+    $page = new LengthAwarePaginator([$row], 1, 15, 1);
+    $subclass = new class([$row], 1, 15, 1) extends LengthAwarePaginator {};
+
+    expect(Response::success($row)->getData(true)['data'])->toBe($expected)
+        ->and(Response::fail(errors: $row)->getData(true)['error'])->toBe($expected)
+        ->and(Response::success([$row])->getData(true)['data'])->toBe([$expected])
+        ->and(Response::success(collect([$row]))->getData(true)['data'])->toBe([$expected])
+        ->and(Response::success($page)->getData(true)['data']['data'])->toBe([$expected])
+        ->and(Response::success($subclass)->getData(true)['data']['data'])->toBe([$expected]);
+});
+
+test('an Arrayable error is serialized only when visible', function () {
+    $error = new class implements Arrayable
+    {
+        public int $calls = 0;
+
+        public function toArray(): array
+        {
+            $this->calls++;
+
+            return ['email' => 'Required'];
+        }
+    };
+
+    expect(Response::fail(errors: $error)->getData(true)['error'])->toBe(['email' => 'Required']);
+    config(['response.format.error' => false]);
+    expect(Response::fail(errors: $error)->getData(true))->not->toHaveKey('error')
+        ->and($error->calls)->toBe(1);
+});
+
+test('cursor pagination works with the Laravel contract alone', function () {
+    $page = Mockery::mock(CursorPaginator::class);
+    $page->shouldReceive('items')->andReturn([['id' => 1]]);
+    $page->shouldReceive('cursor', 'previousCursor', 'nextCursor')->andReturnNull();
+
+    expect(Response::success($page)->getData(true)['data'])->toBe([
+        'data' => [['id' => 1]],
+        'meta' => ['cursor' => ['current' => null, 'prev' => null, 'next' => null, 'count' => 1]],
+    ]);
+});
+
+test('Jsonable preserves JSON shapes and skips conversion for hidden fields', function () {
+    $value = new class implements Jsonable
+    {
+        public string $json = '{}';
+
+        public function toJson($options = 0): string
+        {
+            return $this->json;
+        }
+    };
+
+    $page = new LengthAwarePaginator([$value], 1, 1);
+    expect(Response::success($value)->getData()->data)->toBeInstanceOf(stdClass::class)
+        ->and(Response::success($page)->getData()->data->data[0])->toBeInstanceOf(stdClass::class);
+    $value->json = 'false';
+    expect(Response::success($value)->getData()->data)->toBeFalse();
+    $value->json = 'invalid';
+    expect(fn () => Response::success($value))->toThrow(JsonException::class)
+        ->and(fn () => Response::success($page))->toThrow(JsonException::class);
+
+    config(['response.format' => ['data' => false, 'error' => false]]);
+    expect(Response::success($value)->getData(true))->not->toHaveKey('data')
+        ->and(Response::fail(errors: $value)->getData(true))->not->toHaveKey('error');
+});
+
+test('JsonSerializable takes precedence over Jsonable', function () {
+    $value = new class implements Jsonable, JsonSerializable
+    {
+        public function jsonSerialize(): string
+        {
+            return 'public';
+        }
+
+        public function toJson($options = 0): string
+        {
+            throw new LogicException('Unexpected conversion.');
+        }
+    };
+
+    expect(Response::success($value)->getData()->data)->toBe('public');
+});
+
+test('Jsonable uses the same representation in data, errors and paginators', function (bool $both) {
+    config(['response.format.error' => true]);
+    $dto = $both ? new class implements Arrayable, Jsonable
+    {
+        public function toArray(): array
+        {
+            return ['internal' => true];
+        }
+
+        public function toJson($options = 0): string
+        {
+            return '{"id":42}';
+        }
+    } : new class implements Jsonable
+    {
+        public bool $internal = true;
+
+        public function toJson($options = 0): string
+        {
+            return '{"id":42}';
+        }
+    };
+    $expected = response()->json($dto)->getData(true);
+    $page = new LengthAwarePaginator([$dto], 1, 1, 1);
+    expect(Response::success($page)->getData(true)['data']['data'])->toBe([$expected])
+        ->and(Response::success($dto)->getData(true)['data'])->toBe($expected)
+        ->and(Response::fail(errors: $dto)->getData(true)['error'])->toBe($expected);
+})->with([false, true]);
+
+test('a Jsonable integer beyond the PHP range does not get rounded', function () {
+    $value = new class implements Jsonable
+    {
+        public function toJson($options = 0): string
+        {
+            return '{"id":18446744073709551615}';
+        }
+    };
+
+    expect(Response::success($value)->getData()->data->id)->toBe('18446744073709551615')
+        ->and(Response::fail(errors: $value)->getData()->error->id)->toBe('18446744073709551615')
+        ->and(Response::success(new LengthAwarePaginator([$value], 1, 1))->getData()->data->data[0]->id)
+        ->toBe('18446744073709551615');
+});
+
+test('empty envelopes and metadata are objects while empty rows remain a list', function () {
+    $collection = JsonResource::collection([]);
+    $payload = Response::success($collection)->getData()->data;
+    expect($payload->data)->toBe([])->and($payload->meta)->toBeInstanceOf(stdClass::class);
+    config(['response.format' => array_fill_keys(['status', 'code', 'message', 'error', 'data'], false)]);
+    expect(Response::ok()->getContent())->toBe('{}');
+});
+
+test('named success and failure methods reject incompatible codes', function (string $method, int|BackedEnum $code) {
+    expect(fn () => Response::$method(code: $code))->toThrow(InvalidArgumentException::class);
+})->with([
+    ['ok', 404], ['ok', ResponseEnum::SYSTEM_ERROR], ['success', 500],
+    ['success', ResponseEnum::VALIDATION_FAILED], ['fail', 204],
+    ['fail', 300001], ['fail', ResponseEnum::SERVICE_LOGIN_SUCCESS],
+]);

@@ -10,12 +10,12 @@
  */
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Jiannei\Enum\Laravel\Support\Enums\HttpStatusCode;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 use Jiannei\Response\Laravel\Tests\Models\User;
 use Jiannei\Response\Laravel\Tests\Resources\UserCollection;
 use Jiannei\Response\Laravel\Tests\Resources\UserResource;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 uses(RefreshDatabase::class);
 
@@ -39,7 +39,7 @@ test('accepted', function () {
         ->and($response->getData(true))->toMatchArray([
             'status' => 'success',
             'code' => 202,
-            'message' => '',
+            'message' => 'Accepted',
             'data' => [],
             'error' => [],
         ]);
@@ -52,10 +52,16 @@ test('created', function () {
         ->and($response->getData(true))->toMatchArray([
             'status' => 'success',
             'code' => 201,
-            'message' => '',
+            'message' => 'Created',
             'data' => [],
             'error' => [],
         ]);
+});
+
+test('accepted and created set Location only when supplied', function () {
+    expect(Response::accepted(location: '/next')->headers->get('Location'))->toBe('/next')
+        ->and(Response::created(location: '/created')->headers->get('Location'))->toBe('/created')
+        ->and(Response::created()->headers->has('Location'))->toBeFalse();
 });
 
 test('no content', function () {
@@ -202,7 +208,7 @@ test('success alias ok', function () {
 });
 
 test('localize', function () {
-    $response = Response::localize(HttpStatusCode::HTTP_OK);
+    $response = Response::localize(HttpResponse::HTTP_OK);
 
     expect($response->status())->toEqual(200)
         ->and($response->getData(true))->toMatchArray([

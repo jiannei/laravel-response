@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Jiannei\Response\Laravel\Tests\Models\User;
 
 /**
- * @extends Factory<\App\Models\User>
+ * @extends Factory<User>
  */
 class UserFactory extends Factory
 {
@@ -26,7 +26,8 @@ class UserFactory extends Factory
      *
      * @return array<string, mixed>
      */
-    public function definition()
+    #[\Override]
+    public function definition(): array
     {
         return [
             'name' => $this->faker->name(),

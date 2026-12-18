@@ -13,36 +13,25 @@ namespace Jiannei\Response\Laravel\Tests;
 
 use Illuminate\Contracts\Config\Repository;
 use Jiannei\Response\Laravel\Providers\LaravelServiceProvider;
-use Jiannei\Response\Laravel\Support\Format;
-use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 
 abstract class TestCase extends \Orchestra\Testbench\TestCase
 {
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->useResponseConfig();
-    }
-
-    protected function getPackageProviders($app)
+    #[\Override]
+    protected function getPackageProviders($app): array
     {
         return [
             LaravelServiceProvider::class,
         ];
     }
 
-    /**
-     * Define database migrations.
-     *
-     * @return void
-     */
-    protected function defineDatabaseMigrations()
+    #[\Override]
+    protected function defineDatabaseMigrations(): void
     {
         $this->loadMigrationsFrom(__DIR__.'/database/migrations');
     }
 
-    protected function defineEnvironment($app)
+    #[\Override]
+    protected function defineEnvironment($app): void
     {
         $app['path.lang'] = __DIR__.'/lang';
 
@@ -54,23 +43,12 @@ abstract class TestCase extends \Orchestra\Testbench\TestCase
                 'database' => ':memory:',
                 'prefix' => '',
             ]);
-
-            $config->set('response.locale', 'enums.'.ResponseEnum::class);
         });
     }
 
-    /**
-     * Bind a response config instance for the current test.
-     *
-     * @param  array<string, mixed>  $overrides
-     */
-    protected function useResponseConfig(array $overrides = []): void
+    /** @param array<string, mixed> $overrides */
+    protected function useResponseConfig(array $overrides): void
     {
-        $config = $this->app['config']->get('response', []);
-        $config = is_array($config) ? $config : [];
-        $config = array_replace_recursive($config, $overrides);
-
-        $this->app['config']->set('response', $config);
-        $this->app->forgetInstance(Format::class);
+        config(['response' => array_replace_recursive(config('response'), $overrides)]);
     }
 }

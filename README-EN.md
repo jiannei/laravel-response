@@ -11,7 +11,7 @@
 ![Test](https://github.com/Jiannei/laravel-response/workflows/Test/badge.svg)
 [![Pest](https://img.shields.io/badge/Tests-Pest-green?style=flat)](https://pestphp.com)
 [![PHPStan](https://img.shields.io/badge/PHPStan-Level%208-brightgreen?style=flat)](https://phpstan.org)
-[![Code Coverage](https://img.shields.io/badge/Coverage-100%25-brightgreen?style=flat)](https://github.com/Jiannei/laravel-response)
+[![Coverage report](https://img.shields.io/badge/Coverage-CI%20report-blue?style=flat)](https://github.com/Jiannei/laravel-response/actions/workflows/test.yml)
 [![Pint](https://img.shields.io/badge/Code%20Style-Pint-orange?style=flat)](https://laravel.com/docs/pint)
 [![Latest Stable Version](https://poser.pugx.org/jiannei/laravel-response/v)](https://packagist.org/packages/jiannei/laravel-response)
 [![Total Downloads](https://poser.pugx.org/jiannei/laravel-response/downloads)](https://packagist.org/packages/jiannei/laravel-response)
@@ -20,21 +20,22 @@
 
 </div>
 
-> **🎉 Now supports Laravel 13!** Supports Laravel 5.5 ~ 13.x and PHP 7.0 ~ 8.5 (see the version notes below for current branch requirements).
-
 ## Introduction
 
-`laravel-response` unifies the response data format for "success", "failure" and "exception" cases in Laravel API development.
-
-It is a lightweight wrapper around Laravel's native `\Illuminate\Http\JsonResponse`, with no extra mental overhead: return easy-to-understand HTTP status codes, and optionally define descriptive business codes via a `ResponseEnum`.
+`laravel-response` gives controllers and exception handlers a common JSON response format. Use HTTP status codes directly or define business codes with PHP enums.
 
 ## Table of Contents
 
 - [Quick Start](#quick-start)
 - [Features](#features)
 - [Response Format](#response-format)
-- [Installation & Versions](#installation--versions)
+- [Installation and Versions](#installation-and-versions)
 - [Configuration](#configuration)
+  - [Field Visibility and Aliases](#field-visibility-and-aliases)
+  - [Laravel Resources](#laravel-resources)
+  - [Cursor Pagination](#cursor-pagination)
+  - [Custom Formatters](#custom-formatters)
+  - [Configure Exception Messages with Enums](#configure-exception-messages-with-enums)
 - [Usage](#usage)
   - [Successful Response](#successful-response)
   - [Shortcuts](#shortcuts)
@@ -48,23 +49,13 @@ It is a lightweight wrapper around Laravel's native `\Illuminate\Http\JsonRespon
 
 ## Quick Start
 
-**Requirements**: PHP `^8.2`, Laravel `^12.74` or `^13.44.1` (see [Installation & Versions](#installation--versions) for older versions).
+The development branch requires PHP `^8.3` and Laravel `^13.46`. For other versions, see [Installation and Versions](#installation-and-versions).
 
 ```shell
-# 1. Install the package (use ^7.0 for Laravel 13, ^6.0 for Laravel 12)
-composer require jiannei/laravel-response "^7.0" -vvv
-
-# 2. Publish the config file (optional, needed only for customization)
-php artisan vendor:publish --provider="Jiannei\Response\Laravel\Providers\LaravelServiceProvider"
+composer require jiannei/laravel-response
 ```
 
-To define custom business codes and localized descriptions, also install `jiannei/laravel-enum`:
-
-```shell
-composer require jiannei/laravel-enum "^4.0" -vvv
-```
-
-Laravel 11+ ships with improved exception handling, so you can skip the exception handler setup; Laravel 5.5 ~ 10 must use `ExceptionTrait` in `app/Exceptions/Handler.php` (see [Configuration](#configuration)).
+Import the package’s `Response` facade in your controller.
 
 ```php
 use Jiannei\Response\Laravel\Support\Facades\Response;
@@ -72,594 +63,206 @@ use Jiannei\Response\Laravel\Support\Facades\Response;
 return Response::success(['name' => 'Jiannei']);
 ```
 
+With the default settings, debugging off and no translations, the response is HTTP 200.
+
+```json
+{"status": "success", "code": 200, "message": "OK", "data": {"name": "Jiannei"}}
+```
+
 ## Features
 
-- **Unified response format**: always includes `code`, `status`, `message` and `data`, plus an `error` field that defaults to being returned only in development (`APP_DEBUG=true`) (format inspired by [RESTful service best practices](https://www.cnblogs.com/jaxu/p/7908111.html#a_8_2)).
-- **Full JsonResponse compatibility**: chain any public method of `JsonResponse`, e.g. `Response::success()->header('X-foo', 'bar')`.
-- **Sensible HTTP status codes**: uses strict RESTful mode by default, and can be configured to return 200 for all failed responses (common in many projects).
-- **Supports many data types**: formats Laravel's `Api Resource`, `Api Resource Collection`, `Paginator`, `LengthAwarePaginator`, `Eloquent\Model`, `Eloquent\Collection`, as well as plain `array` and `string` values.
-- **Complete exception handling**: returns exception and validation details according to the debug flag, and lets you override the status code or message of specific exceptions (e.g. change `No query results for model` to `Data not found`).
-- **Flexible field configuration**: control field visibility and aliases, e.g. rename `message` to `msg`, or rename the inner pagination `data` to `list` (`res.data.data` → `res.data.list`).
-- **Consistent with `league/fractal`**: formatted pagination output matches `league/fractal` transformers (used by DingoApi), making migration smooth.
-- **Business codes & localization (optional)**: includes standard HTTP status codes, supports extending `ResponseEnum` for business codes, and provides localized descriptions (requires `jiannei/laravel-enum`).
+- Set headers directly on Laravel’s native `JsonResponse` with `header()`.
+- Pass Eloquent models, collections, resources and paginators directly.
+- Rename or hide fields, map exceptions to business codes and localize messages.
 
 ## Response Format
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `status` | string | Response status: `success`, `fail` or `error` |
-| `code` | int | Response code: standard HTTP status code or custom business code |
-| `message` | string | Response description, supports localization |
-| `data` | mixed | Response payload; `{}` when there is no data |
-| `error` | mixed | Error details; by default returned only when `APP_DEBUG=true` |
+| Field | Meaning |
+| --- | --- |
+| `status` | `success` for success, `error` for 4xx and `fail` for 5xx |
+| `code` | HTTP status code or full business code |
+| `message` | Explicit message, then translation, then HTTP status text |
+| `data` | Response data. Omitted or `null` values become `{}`. Empty arrays stay `[]` |
+| `error` | Error details, shown by default only when `APP_DEBUG=true` |
 
-## Installation & Versions
+## Installation and Versions
 
-Custom business operation codes depend on [jiannei/laravel-enum](https://github.com/Jiannei/laravel-enum); install it first if needed.
+| Laravel | Install command |
+| --- | --- |
+| `^13.44.1` | `composer require jiannei/laravel-response "^7.0"` |
+| `^12.74` | `composer require jiannei/laravel-response "^7.0"` |
+| 11.x / 12.0.x–12.73.x | `composer require jiannei/laravel-response "^6.0"` |
+| 9.x / 10.x | `composer require jiannei/laravel-response "^5.0"` |
+| 8.x | `composer require jiannei/laravel-response "^4.0"` |
+| 7.x | `composer require jiannei/laravel-response "^3.0"` |
+| 6.x | `composer require jiannei/laravel-response "^2.0"` |
+| 5.5.x | `composer require jiannei/laravel-response "~1.8"` |
 
-> **The current development branch requires Laravel ≥ 12.74 or ≥ 13.44.1** (Laravel 11 is EOL; use a historical release instead).
-
-| Laravel Version | response Version | enum Version | PHP Version |
-| --- | --- | --- | --- |
-| 5.5.* | ~1.8 | ~1.4 | ^7.0 |
-| 6.* | ^2.0 | ~1.4 | ^7.2 |
-| 7.* | ^3.0 | ^2.0 | ^7.2.5 |
-| 8.* | ^4.0 | ^3.0 | ^7.3 |
-| 9.* - 10.* | ^5.0 | ^3.0 | ^8.0 |
-| 11.* | ^6.0 | ^4.0 | ^8.2 |
-| 12.* | ^6.0 | ^4.0 | ^8.2 |
-| 13.* | ^7.0 | ^4.0 | ^8.3 |
-
-<details>
-<summary>Show install commands by Laravel version</summary>
-
-```shell
-# Laravel 5.5
-composer require jiannei/laravel-response "~1.8" -vvv
-composer require jiannei/laravel-enum "~1.4" -vvv # optional
-
-# Laravel 6.x
-composer require jiannei/laravel-response "^2.0" -vvv
-composer require jiannei/laravel-enum "~1.4" -vvv # optional
-
-# Laravel 7.x
-composer require jiannei/laravel-response "^3.0" -vvv
-composer require jiannei/laravel-enum "^2.0" -vvv # optional
-
-# Laravel 8.x
-composer require jiannei/laravel-response "^4.0" -vvv
-composer require jiannei/laravel-enum "^3.0" -vvv # optional
-
-# Laravel 9.x - 10.x
-composer require jiannei/laravel-response "^5.0" -vvv
-composer require jiannei/laravel-enum "^3.0" -vvv # optional
-
-# Laravel 11.x - 12.x
-composer require jiannei/laravel-response "^6.0" -vvv
-composer require jiannei/laravel-enum "^4.0" -vvv # optional
-
-# Laravel 13.x
-composer require jiannei/laravel-response "^7.0" -vvv
-composer require jiannei/laravel-enum "^4.0" -vvv # optional
-```
-
-</details>
-
-> **Version Notes**
-> - Laravel 11+ ships with better exception handling, so manual exception handler configuration can be skipped.
-> - Lumen is no longer maintained; this package no longer provides a Lumen adapter.
-> - Using the latest version is recommended for better performance and security.
+For Laravel 13.0–13.44.0, upgrade to 13.44.1 or a later 13.x release before installing version 7.x of the package.
 
 ## Configuration
 
-### Publish the Config File
+The defaults work out of the box. To customize them, publish [config/response.php](config/response.php).
 
 ```shell
-php artisan vendor:publish --provider="Jiannei\Response\Laravel\Providers\LaravelServiceProvider"
-```
-
-### Format Exception Responses (skip on Laravel 11+)
-
-With `ExceptionTrait` applied, exceptions from API requests are formatted into the unified response. Requests must include `Accept: application/json` (`/json` or `+json`), or be AJAX requests with `X-Requested-With: XMLHttpRequest`.
-
-```php
-<?php
-
-// app/Exceptions/Handler.php
-
-namespace App\Exceptions;
-
-use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
-use Jiannei\Response\Laravel\Support\Traits\ExceptionTrait;
-use Throwable;
-
-class Handler extends ExceptionHandler
-{
-    use ExceptionTrait;
-    // ...
-}
+php artisan vendor:publish --tag=response
 ```
 
 ### Configuration Reference
 
-| Key | Default | Description |
+| Option | Default | Purpose |
 | --- | --- | --- |
-| `error_code` | `false` | Override the HTTP status code for failed responses: `false` keeps real status codes (404/401/500, etc.), `200` returns 200 for all failures, `500` returns 500 for all failures |
-| `encoding_options` | `JSON_UNESCAPED_UNICODE \| JSON_UNESCAPED_SLASHES` | Global JSON encoding options; can be overridden per exception rule via `options` |
-| `locale` | `'enums'` | Localization namespace, corresponding to `lang/{locale}/enums.php` |
-| `exception` | see below | Per exception FQCN rules supporting `code` / `message` / `error` / `header` / `options`; set to `false` to fall back to Laravel's default handling |
-| `format.class` | `Format::class` | Custom formatter class; must extend `Jiannei\Response\Laravel\Support\Format`, and its constructor receives the config array |
-| `format.config.{key}.alias` | field name | Field alias, e.g. rename `message` to `msg` or `data.data` to `list` |
-| `format.config.{key}.show` | `true` | Whether to output the field; `error.show` defaults to `APP_DEBUG` (returned in development, omitted in production) |
+| `error_code` | `false` | Set to `200` or `500` to override the HTTP status for failures |
+| `locale` | `'response'` | Translation key prefix for business codes |
+| `exception_handler` | `true` | Set to `false` to keep your application’s exception handler |
+| `exception` | `[]` | Map each exception to an enum case or to `false` for Laravel’s default handling |
+| `format` | `['error' => (bool) env('APP_DEBUG', false)]` | Control field visibility and aliases |
 
-> For projects with a previously published config, set `format.config.error.show` to `(bool) env('APP_DEBUG', false)` manually if you want the `error` field to follow `APP_DEBUG` automatically.
+### Field Visibility and Aliases
 
-Default `exception` rules:
+Use `true` to keep a field, `false` to hide it or a string to rename it. This hides `status`, renames `message` to `msg` and puts paginated records in `data.items`.
 
 ```php
-'exception' => [
-    ValidationException::class => [
-        'code' => 422,
+return [
+    'format' => [
+        'status' => false,
+        'message' => 'msg',
+        'list' => ['data' => 'items'],
     ],
-    AuthenticationException::class => [
-    ],
-    NotFoundHttpException::class => [
-        'message' => '',
-    ],
-    ModelNotFoundException::class => [
-        'message' => '',
-    ],
-],
+];
 ```
 
-Custom exception rule example:
+### Laravel Resources
+
+Use `UserResource` to select the fields each record exposes. To keep query parameters in pagination links, call `withQueryString()` on the paginator before creating the resource collection.
+
+#### Cursor Pagination
 
 ```php
-'exception' => [
-    \Illuminate\Database\Eloquent\ModelNotFoundException::class => [
-        'code' => 404,
-        'message' => 'Data not found',
-    ],
-    \Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class => false, // fall back to Laravel's default handling
-],
+$users = User::orderBy('id')->cursorPaginate(15);
+
+return Response::success(UserResource::collection($users));
 ```
 
-Custom field aliases and visibility:
+Pass `data.meta.cursor.next` as the `cursor` parameter on the next request.
+
+#### JSON:API
+
+Laravel handles `JsonApiResource` and its collections directly, preserving the JSON:API document format.
+
+### Custom Formatters
+
+Implement `ResponseFormatter` and bind it in `AppServiceProvider::register()`. The facade and exception handler share this implementation.
 
 ```php
-'format' => [
-    'config' => [
-        'message' => ['alias' => 'msg', 'show' => true],
-        'data.data' => ['alias' => 'list', 'show' => true],
-        'error' => ['alias' => 'error', 'show' => (bool) env('APP_DEBUG', false)],
+$this->app->singleton(
+    \Jiannei\Response\Laravel\Contracts\ResponseFormatter::class,
+    \App\Support\CustomFormat::class,
+);
+```
+
+### Configure Exception Messages with Enums
+
+Map exceptions to [business codes](#custom-business-codes) in `config/response.php`. The handler looks up the message in the [language file](#localized-code-descriptions).
+
+```php
+use App\Enums\ResponseEnum;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+
+return [
+    'exception' => [
+        ModelNotFoundException::class => ResponseEnum::MODEL_NOT_FOUND,
     ],
-],
+];
 ```
 
 ## Usage
 
-The package ships with comprehensive unit tests; see [tests](https://github.com/Jiannei/laravel-response/tree/main/tests) for more usage examples, or check the template project [laravel-api-starter](https://github.com/Jiannei/laravel-api-starter).
-
-> The response examples below are generated with `APP_DEBUG=true`, so they include the `error` field; production environments omit it by default.
+These examples use the facade from [Quick Start](#quick-start) and the default settings unless stated otherwise.
 
 ### Successful Response
 
-#### Example Code
-
 ```php
-use Jiannei\Response\Laravel\Support\Facades\Response;
+use App\Http\Resources\UserResource;
+use App\Models\User;
 
-// All rows
-public function index()
-{
-    $users = User::all();
+$users = User::paginate(15)->withQueryString();
 
-    return Response::success(new UserCollection($users));
-}
-
-// Paginator
-public function paginate()
-{
-    $users = User::paginate(5);
-
-    return Response::success(new UserCollection($users));
-}
-
-// Simple paginator
-public function simplePaginate()
-{
-    $users = User::simplePaginate(5);
-
-    return Response::success(new UserCollection($users));
-}
-
-// Single item
-public function item()
-{
-    $user = User::first();
-
-    return Response::success(new UserResource($user));
-}
-
-// Plain array + custom business code
-public function array()
-{
-    return Response::success([
-        'name' => 'Jiannei',
-        'email' => 'longjian.huang@foxmail.com',
-    ], '', ResponseEnum::SERVICE_REGISTER_SUCCESS);
-}
+return Response::success(UserResource::collection($users));
 ```
 
-#### Return All Rows
-
-```json
-{
-    "status": "success",
-    "code": 200,
-    "message": "操作成功",
-    "data": {
-        "data": [
-            {
-                "nickname": "Joaquin Ondricka",
-                "email": "lowe.chaim@example.org"
-            },
-            {
-                "nickname": "Jermain D'Amore",
-                "email": "reanna.marks@example.com"
-            }
-        ]
-    },
-    "error": {}
-}
-```
-
-#### Return Paginated Data
-
-A regular paginator includes `total` and `total_pages` in `meta.pagination`; a simple paginator only includes `count`, `per_page`, `current_page` and `links`.
-
-```json
-{
-    "status": "success",
-    "code": 200,
-    "message": "操作成功",
-    "data": {
-        "data": [
-            {
-                "nickname": "Joaquin Ondricka",
-                "email": "lowe.chaim@example.org"
-            },
-            {
-                "nickname": "Jermain D'Amore",
-                "email": "reanna.marks@example.com"
-            }
-        ],
-        "meta": {
-            "pagination": {
-                "count": 2,
-                "per_page": 5,
-                "current_page": 1,
-                "total": 12,
-                "total_pages": 3,
-                "links": {
-                    "previous": null,
-                    "next": "http://laravel-api.test/api/users/paginate?page=2"
-                }
-            }
-        }
-    },
-    "error": {}
-}
-```
-
-<details>
-<summary>Show simplePaginate response example</summary>
-
-```json
-{
-    "status": "success",
-    "code": 200,
-    "message": "操作成功",
-    "data": {
-        "data": [
-            {
-                "nickname": "Joaquin Ondricka",
-                "email": "lowe.chaim@example.org"
-            },
-            {
-                "nickname": "Jermain D'Amore",
-                "email": "reanna.marks@example.com"
-            }
-        ],
-        "meta": {
-            "pagination": {
-                "count": 2,
-                "per_page": 5,
-                "current_page": 1,
-                "links": {
-                    "previous": null,
-                    "next": "http://laravel-api.test/api/users/simple-paginate?page=2"
-                }
-            }
-        }
-    },
-    "error": {}
-}
-```
-
-</details>
-
-> The inner `data` field of paginated and list responses supports custom names such as `rows` or `list`: set `format.config.data.data.alias` to `list` to get `res.data.list`.
-
-#### Return a Single Item
-
-```json
-{
-    "status": "success",
-    "code": 200,
-    "message": "操作成功",
-    "data": {
-        "nickname": "Joaquin Ondricka",
-        "email": "lowe.chaim@example.org"
-    },
-    "error": {}
-}
-```
+| Scenario | Argument to `Response::success()` | Response fields |
+| --- | --- | --- |
+| All records | `UserResource::collection(User::all())` | `data.data` |
+| Paginated records | `UserResource::collection($users)` | `data.data`, `data.meta.pagination` |
+| Single record | `new UserResource(User::findOrFail($id))` | `data` |
 
 ### Shortcuts
 
-**Success shortcuts**
-
-| Method | HTTP Status | Description |
-| --- | --- | --- |
-| `Response::success($data, $message, $code)` | 200 | Generic success response |
-| `Response::ok($message, $code)` | 200 | Returns `message` only, without `data` |
-| `Response::localize($code)` | 200 | Reads the description from language files based on the code |
-| `Response::created($data, $message, $location)` | 201 | Resource created, with optional `Location` header |
-| `Response::accepted($data, $message, $location)` | 202 | Request accepted, with optional `Location` header |
-| `Response::noContent()` | 204 | Returns an empty response body |
-
-**Failure shortcuts**
-
-| Method | HTTP Status | Description |
-| --- | --- | --- |
-| `Response::fail($message, $code, $errors)` | 500 | Generic failure response with custom `message`, code and error details |
-| `Response::errorBadRequest($message)` | 400 | Bad request |
-| `Response::errorUnauthorized($message)` | 401 | Unauthorized |
-| `Response::errorForbidden($message)` | 403 | Forbidden |
-| `Response::errorNotFound($message)` | 404 | Not found |
-| `Response::errorMethodNotAllowed($message)` | 405 | Method not allowed |
-| `Response::errorInternal($message)` | 500 | Internal server error |
+| Method | Default HTTP status |
+| --- | --- |
+| `Response::ok()` | 200 |
+| `Response::localize($code)` | Derived from the business code |
+| `Response::created($data)` | 201 |
+| `Response::accepted($data)` | 202 |
+| `Response::noContent()` | 204, empty body |
+| `Response::errorBadRequest()` / `errorUnauthorized()` / `errorForbidden()` | 400 / 401 / 403 |
+| `Response::errorNotFound()` / `errorMethodNotAllowed()` / `errorInternal()` | 404 / 405 / 500 |
 
 ### Failure Response
 
-#### Without a Message
+`Response::fail()` defaults to HTTP 500. Pass a message and a business code to customize the response. For `404001`, the first three digits set the HTTP status and the body keeps the full code.
 
 ```php
-public function fail()
-{
-    return Response::fail();
-}
-```
-
-When localization is not configured:
-
-```json
-{
-    "status": "fail",
-    "code": 500,
-    "message": "Http internal server error",
-    "data": {},
-    "error": {}
-}
-```
-
-When localization is configured:
-
-```json
-{
-    "status": "fail",
-    "code": 500,
-    "message": "操作失败",
-    "data": {},
-    "error": {}
-}
-```
-
-#### With a Message
-
-```php
-public function fail()
-{
-    return Response::fail('error');
-}
+return Response::fail('User not found', 404001);
 ```
 
 ```json
-{
-    "status": "fail",
-    "code": 500,
-    "message": "error",
-    "data": {},
-    "error": {}
-}
-```
-
-#### With a Code
-
-```php
-public function fail()
-{
-    return Response::fail('', ResponseEnum::SERVICE_LOGIN_ERROR);
-}
-```
-
-```json
-{
-    "status": "fail",
-    "code": 500102,
-    "message": "登录失败",
-    "data": {},
-    "error": {}
-}
+{"status": "error", "code": 404001, "message": "User not found", "data": {}}
 ```
 
 ### Exception Response
 
-#### Validation Exception
+Send `Accept: application/json` to request JSON error responses.
 
-```json
-{
-    "status": "error",
-    "code": 422,
-    "message": "验证失败",
-    "data": {},
-    "error": {
-        "email": [
-            "The email field is required."
-        ]
-    }
-}
-```
-
-#### Exception Thrown Outside a Controller
-
-Use the `abort` helper to throw an `HttpException`:
-
-```php
-abort(500102, '登录失败');
-```
-
-```json
-{
-    "status": "fail",
-    "code": 500102,
-    "message": "登录失败",
-    "data": {},
-    "error": {}
-}
-```
-
-#### Other Exceptions
-
-With debug enabled (`APP_DEBUG=true`):
-
-```json
-{
-    "status": "error",
-    "code": 404,
-    "message": "Http not found",
-    "data": {},
-    "error": {
-        "message": "",
-        "exception": "Symfony\\Component\\HttpKernel\\Exception\\NotFoundHttpException",
-        "file": "/home/vagrant/code/laravel-api-starter/vendor/laravel/framework/src/Illuminate/Routing/AbstractRouteCollection.php",
-        "line": 43,
-        "trace": [
-            {
-                "file": "/home/vagrant/code/laravel-api-starter/vendor/laravel/framework/src/Illuminate/Routing/RouteCollection.php",
-                "line": 162,
-                "function": "handleMatchedRoute",
-                "class": "Illuminate\\Routing\\AbstractRouteCollection",
-                "type": "->"
-            }
-        ]
-    }
-}
-```
-
-With debug disabled (`APP_DEBUG=false`, the `error` field is omitted by default):
-
-```json
-{
-    "status": "error",
-    "code": 404,
-    "message": "Http not found",
-    "data": {}
-}
-```
+- **Validation failures** default to HTTP 422 with the first validation error in `message`.
+- **Missing models** trigger HTTP 404 with business code `404001` when `User::findOrFail($id)` fails under the [mapping above](#configure-exception-messages-with-enums).
+- **Outside a controller**, stop the request with a response object, for example `abort(Response::errorForbidden())`.
 
 ### Custom Business Codes
 
+Define business codes in a PHP enum to share them between controllers and the exception handler.
+
 ```php
 <?php
-
+// app/Enums/ResponseEnum.php
 namespace App\Enums;
-
-use Jiannei\Enum\Laravel\Support\Traits\EnumEnhance;
 
 enum ResponseEnum: int
 {
-    use EnumEnhance;
-
-    // Success codes: start with 1xx, 2xx or 3xx followed by 3 digits
-    // e.g. 200 + 001 => 200001, giving 001 ~ 999 success scenarios
-    // You may group by business: 001 ~ 099 system, 100 ~ 199 auth, 200 ~ 299 user...
-    case SERVICE_REGISTER_SUCCESS = 200101;
-    case SERVICE_LOGIN_SUCCESS = 200102;
-
-    // Business operation error codes
-    case SERVICE_REGISTER_ERROR = 500101;
-    case SERVICE_LOGIN_ERROR = 500102;
-
-    // Client error codes: start with 400 ~ 499 followed by 3 digits
-    case CLIENT_PARAMETER_ERROR = 400001;
-    case CLIENT_CREATED_ERROR = 400002;
-    case CLIENT_DELETED_ERROR = 400003;
-
-    // Server error codes: start with 500 ~ 599 followed by 3 digits
-    case SYSTEM_ERROR = 500001;
-    case SYSTEM_UNAVAILABLE = 500002;
-    case SYSTEM_CACHE_CONFIG_ERROR = 500003;
-    case SYSTEM_CACHE_MISSED_ERROR = 500004;
-    case SYSTEM_CONFIG_ERROR = 500005;
+    case MODEL_NOT_FOUND = 404001;
 }
+```
+
+```php
+use App\Enums\ResponseEnum;
+
+return Response::fail(code: ResponseEnum::MODEL_NOT_FOUND);
 ```
 
 ### Localized Code Descriptions
 
+Add translations keyed by the full business code in `lang/zh_CN/response.php`. With `zh_CN` active, both the example above and the mapped exception return “数据未找到”.
+
 ```php
-<?php
-
-// lang/zh_CN/enums.php
-
-use App\Enums\ResponseEnum;
-use Jiannei\Enum\Laravel\Support\Enums\HttpStatusCode;
-
 return [
-    // Response status codes
-    ResponseEnum::class => [
-        // Standard HTTP status codes
-        HttpStatusCode::HTTP_OK->value => '操作成功',
-        HttpStatusCode::HTTP_UNAUTHORIZED->value => '授权失败',
-
-        // Business success
-        ResponseEnum::SERVICE_REGISTER_SUCCESS->value => '注册成功',
-        ResponseEnum::SERVICE_LOGIN_SUCCESS->value => '登录成功',
-
-        // Business failure
-        ResponseEnum::SERVICE_REGISTER_ERROR->value => '注册失败',
-        ResponseEnum::SERVICE_LOGIN_ERROR->value => '登录失败',
-
-        // Client errors
-        ResponseEnum::CLIENT_PARAMETER_ERROR->value => '参数错误',
-        ResponseEnum::CLIENT_CREATED_ERROR->value => '数据已存在',
-        ResponseEnum::CLIENT_DELETED_ERROR->value => '数据不存在',
-
-        // Server errors
-        ResponseEnum::SYSTEM_ERROR->value => '服务器错误',
-        ResponseEnum::SYSTEM_UNAVAILABLE->value => '服务器正在维护，暂不可用',
-        ResponseEnum::SYSTEM_CACHE_CONFIG_ERROR->value => '缓存配置错误',
-        ResponseEnum::SYSTEM_CACHE_MISSED_ERROR->value => '缓存未命中',
-        ResponseEnum::SYSTEM_CONFIG_ERROR->value => '系统配置错误',
-    ],
+    404001 => '数据未找到',
 ];
 ```
 
 ## Related Links
 
 - [laravel-api-starter template project](https://github.com/Jiannei/laravel-api-starter)
-- [jiannei/laravel-enum](https://github.com/Jiannei/laravel-enum)
 
 ### Community Articles
 
@@ -672,13 +275,11 @@ return [
 
 ## Sponsorship & Credits
 
-Many thanks to JetBrains for kindly providing an open-source license for me to work on this and other open-source projects.
+Thanks to JetBrains for providing an open-source license.
 
 [![](https://resources.jetbrains.com/storage/products/company/brand/logos/jb_beam.svg)](https://www.jetbrains.com/?from=https://github.com/jiannei)
 
 ### Contributors ✨
-
-Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/docs/en/emoji-key)):
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
 <!-- prettier-ignore-start -->
@@ -694,8 +295,6 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/d
 <!-- prettier-ignore-end -->
 
 <!-- ALL-CONTRIBUTORS-LIST:END -->
-
-This project follows the [all-contributors](https://github.com/all-contributors/all-contributors) specification. Contributions of any kind welcome!
 
 ### Stargazers over time
 

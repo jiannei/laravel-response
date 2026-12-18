@@ -15,12 +15,12 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Facade as IlluminateFacade;
 
 /**
- * @method static JsonResponse accepted(mixed $data = [], string $message = '', string $location = '')
- * @method static JsonResponse created(mixed $data = [], string $message = '', string $location = '')
- * @method static JsonResponse noContent(string $message = '')
+ * @method static JsonResponse accepted(mixed $data = null, string $message = '', string $location = '')
+ * @method static JsonResponse created(mixed $data = null, string $message = '', string $location = '')
+ * @method static JsonResponse noContent()
  * @method static JsonResponse localize(int|\BackedEnum $code = 200)
  * @method static JsonResponse ok(string $message = '', int|\BackedEnum $code = 200)
- * @method static JsonResponse success(mixed $data = [], string $message = '', int|\BackedEnum $code = 200)
+ * @method static JsonResponse success(mixed $data = null, string $message = '', int|\BackedEnum $code = 200)
  * @method static JsonResponse errorBadRequest(string $message = '')
  * @method static JsonResponse errorUnauthorized(string $message = '')
  * @method static JsonResponse errorForbidden(string $message = '')
@@ -33,7 +33,10 @@ use Illuminate\Support\Facades\Facade as IlluminateFacade;
  */
 class Response extends IlluminateFacade
 {
-    protected static function getFacadeAccessor()
+    protected static $cached = false;
+
+    #[\Override]
+    protected static function getFacadeAccessor(): string
     {
         return \Jiannei\Response\Laravel\Response::class;
     }

@@ -20,7 +20,7 @@ test('fail', function () {
         ->and($response->getData(true))->toEqual([
             'status' => 'fail',
             'code' => 500,
-            'message' => '',
+            'message' => 'Internal Server Error',
             'data' => [],
             'error' => [],
         ]);
@@ -54,83 +54,35 @@ test('fail with custom code and message', function () {
         ]);
 });
 
-test('error bad request', function () {
-    $response = Response::errorBadRequest('非法请求');
+test('failure shortcuts preserve status, code and message', function (string $method, int $code, string $input, string $expected) {
+    $response = Response::$method($input);
 
-    expect($response->status())->toEqual(400)
-        ->and($response->getData(true))->toMatchArray([
-            'status' => 'error',
-            'code' => 400,
-            'message' => '非法请求',
+    expect($response->status())->toBe($code)
+        ->and($response->getData(true))->toBe([
+            'status' => $code === 500 ? 'fail' : 'error',
+            'code' => $code,
+            'message' => $expected,
             'data' => [],
             'error' => [],
         ]);
-});
+})->with([
+    ['errorBadRequest', 400, '非法请求', '非法请求'],
+    ['errorUnauthorized', 401, '', '授权失败'],
+    ['errorForbidden', 403, '', 'Forbidden'],
+    ['errorNotFound', 404, '', 'Not Found'],
+    ['errorMethodNotAllowed', 405, '', 'Method Not Allowed'],
+    ['errorInternal', 500, '', 'Internal Server Error'],
+]);
 
-test('error unauthorized', function () {
-    $response = Response::errorUnauthorized();
+test('the failure override changes only the HTTP status of failed responses', function (int $override) {
+    $this->useResponseConfig(['error_code' => $override, 'locale' => 'untranslated']);
 
-    expect($response->status())->toEqual(401)
-        ->and($response->getData(true))->toMatchArray([
-            'status' => 'error',
-            'code' => 401,
-            'message' => '授权失败',
-            'data' => [],
-            'error' => [],
-        ]);
-});
-
-test('error forbidden', function () {
-    $response = Response::errorForbidden();
-
-    expect($response->status())->toEqual(403)
-        ->and($response->getData(true))->toMatchArray([
-            'status' => 'error',
-            'code' => 403,
-            'message' => '',
-            'data' => [],
-            'error' => [],
-        ]);
-});
-
-test('error not found', function () {
-    $response = Response::errorNotFound();
-
-    expect($response->status())->toEqual(404)
-        ->and($response->getData(true))->toMatchArray([
-            'status' => 'error',
-            'code' => 404,
-            'message' => '',
-            'data' => [],
-            'error' => [],
-        ]);
-});
-
-test('error method not allowed', function () {
-    $response = Response::errorMethodNotAllowed();
-
-    expect($response->status())->toEqual(405)
-        ->and($response->getData(true))->toMatchArray([
-            'status' => 'error',
-            'code' => 405,
-            'message' => '',
-            'data' => [],
-            'error' => [],
-        ]);
-});
-
-test('error internal', function () {
-    $response = Response::errorInternal();
-
-    expect($response->status())->toEqual(500)
-        ->and($response->getData(true))->toMatchArray([
-            'status' => 'fail',
-            'code' => 500,
-            'message' => '',
-            'data' => [],
-            'error' => [],
-        ]);
-});
+    $response = Response::fail(code: 422001);
+    expect($response->status())->toBe($override)
+        ->and($response->getData(true))->toMatchArray(['status' => 'error', 'code' => 422001, 'message' => 'Unprocessable Content'])
+        ->and(Response::fail()->status())->toBe($override)
+        ->and(Response::created()->status())->toBe(201);
+})->with([200, 500]);
 
 test('fail carries the error payload', function () {
     $errors = [
@@ -142,3 +94,7 @@ test('fail carries the error payload', function () {
     expect($response->status())->toEqual(422)
         ->and($response->getData(true)['error'])->toEqual($errors);
 });
+
+test('fail rejects scalar error details', function () {
+    Response::fail(errors: 'invalid');
+})->throws(TypeError::class);

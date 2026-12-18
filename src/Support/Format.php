@@ -11,282 +11,101 @@
 
 namespace Jiannei\Response\Laravel\Support;
 
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
-use Illuminate\Contracts\Pagination\Paginator;
-use Illuminate\Contracts\Support\Arrayable;
+use BackedEnum;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Illuminate\Http\Resources\Json\ResourceCollection;
-use Illuminate\Pagination\AbstractCursorPaginator;
-use Illuminate\Pagination\AbstractPaginator;
-use Illuminate\Pagination\CursorPaginator;
-use Illuminate\Support\Arr;
+use Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection as JsonApiCollection;
+use Illuminate\Http\Resources\JsonApi\JsonApiResource;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Lang;
-use Illuminate\Support\Traits\Macroable;
+use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
+use Jiannei\Response\Laravel\Support\Traits\TransformsResponseData;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
-class Format
+class Format implements ResponseFormatter
 {
-    use Macroable;
+    use TransformsResponseData;
 
-    /**
-     * @param  array<string, mixed>  $config
-     */
-    public function __construct(protected array $config = []) {}
+    private const JSON_OPTIONS = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
 
-    /**
-     * Build a formatted JSON response.
-     *
-     * @param  array<string, mixed>|object|null  $error
-     */
+    /** @param array<string, mixed>|object|null $error */
+    #[\Override]
     public function make(
         mixed $data = null,
         string $message = '',
-        int|\BackedEnum $code = 200,
+        int|BackedEnum $code = 200,
         array|object|null $error = null,
     ): JsonResponse {
-        $bizCode = $this->formatBusinessCode($code);
-        $status = $this->formatStatus($bizCode);
+        [$code, $httpCode, $status] = ResponseCode::resolve($code);
+        if (in_array($httpCode, [204, 205], true)) {
+            return (new JsonResponse(status: $httpCode))->setContent('');
+        }
 
-        $payload = $this->formatDataFields([
+        $aliases = ResponseFields::aliases();
+        $resource = $data instanceof JsonResource && isset($aliases['data']) ? $data : null;
+
+        if ($resource instanceof JsonApiResource || $resource instanceof JsonApiCollection) {
+            return $resource->toResponse(request());
+        }
+
+        $payload = $this->envelope([
             'status' => $status,
-            'code' => $bizCode,
-            'message' => $this->formatMessage($bizCode, $message),
-            'data' => $this->formatData($data),
-            'error' => $this->formatError($error),
-        ]);
+            'code' => $code,
+            'message' => $message !== ''
+                ? $message
+                : fn () => $this->localizedMessage($code) ?? HttpResponse::$statusTexts[$httpCode] ?? '',
+            'data' => is_object($data) ? fn () => $this->transformObject($data) : ($data ?? (object) []),
+            'error' => fn () => $this->serializeValue($error ?: (object) []),
+        ], $aliases);
 
-        return new JsonResponse($payload, $this->formatStatusCode($bizCode, $status), [], $this->encodingOptions());
-    }
-
-    /**
-     * Format paginator data.
-     *
-     * @param  AbstractPaginator<int|string, mixed>|AbstractCursorPaginator<int|string, mixed>|Paginator<int|string, mixed>  $resource
-     * @return array<string, mixed>
-     */
-    protected function paginator(AbstractPaginator|AbstractCursorPaginator|Paginator $resource): array
-    {
-        $data = $resource instanceof AbstractPaginator || $resource instanceof AbstractCursorPaginator
-            ? $resource->toArray()['data']
-            : $resource->items();
-
-        return [
-            'data' => $data,
-            'meta' => $this->formatMeta($resource),
-        ];
-    }
-
-    /**
-     * Format collection resource data.
-     *
-     * @return array<string, mixed>
-     */
-    protected function resourceCollection(ResourceCollection $collection): array
-    {
-        return [
-            'data' => $collection->resolve(),
-            'meta' => array_replace_recursive($this->formatMeta($collection->resource), $collection->with(request()), $collection->additional),
-        ];
-    }
-
-    /**
-     * Format JsonResource Data.
-     *
-     * @return array<string, mixed>
-     */
-    protected function jsonResource(JsonResource $resource): array
-    {
-        return array_replace_recursive($resource->resolve(request()), $resource->with(request()), $resource->additional);
-    }
-
-    /**
-     * Format data.
-     *
-     * @return array<string, mixed>|object
-     */
-    protected function formatData(mixed $data): array|object
-    {
-        return match (true) {
-            $data instanceof ResourceCollection => $this->resourceCollection($data),
-            $data instanceof JsonResource => $this->jsonResource($data),
-            $data instanceof AbstractPaginator,
-            $data instanceof AbstractCursorPaginator,
-            $data instanceof Paginator => $this->paginator($data),
-            $data instanceof Arrayable, (is_object($data) && method_exists($data, 'toArray')) => $data->toArray(),
-            is_object($data) => $data,
-            empty($data) => (object) [],
-            default => Arr::wrap($data),
-        };
-    }
-
-    /**
-     * Format return message.
-     */
-    protected function formatMessage(int $code, string $message = ''): string
-    {
-        if ($message !== '') {
-            return $message;
+        $override = Config::get('response.error_code');
+        if ($status !== 'success' && in_array($override, [200, 500], true)) {
+            $httpCode = $override;
         }
 
-        $locale = $this->config['locale'] ?? 'enums';
-        $locale = is_string($locale) && $locale !== '' ? $locale : 'enums';
+        $response = new JsonResponse(
+            $payload,
+            $httpCode,
+            options: self::JSON_OPTIONS | (($resource?->jsonOptions() ?? 0) & JSON_PRESERVE_ZERO_FRACTION),
+        );
 
-        $localizationKey = implode('.', [$locale, $code]);
-        $localized = Lang::has($localizationKey) ? Lang::get($localizationKey) : null;
+        $resource?->withResponse(request(), $response);
 
-        return is_string($localized) ? $localized : '';
+        return $response;
+    }
+
+    protected function localizedMessage(int $code): ?string
+    {
+        $locale = Config::get('response.locale');
+        $locale = is_string($locale) && $locale !== '' ? $locale : 'response';
+        $key = "{$locale}.{$code}";
+        $translation = Lang::has($key) ? Lang::get($key) : null;
+
+        return is_string($translation) ? $translation : null;
     }
 
     /**
-     * Format business code.
+     * @param  array<string, mixed>  $fields
+     * @param  array<string, string>  $aliases
      */
-    protected function formatBusinessCode(int|\BackedEnum $code): int
+    private function envelope(array $fields, array $aliases, string $group = ''): object
     {
-        return $code instanceof \BackedEnum ? (int) $code->value : $code;
-    }
-
-    /**
-     * Format http status description.
-     */
-    protected function formatStatus(int $bizCode): string
-    {
-        $statusCode = (int) substr((string) $bizCode, 0, 3);
-
-        return match (true) {
-            ($statusCode >= 400 && $statusCode <= 499) => 'error', // client error
-            ($statusCode >= 500 && $statusCode <= 599) => 'fail', // service error
-            default => 'success',
-        };
-    }
-
-    /**
-     * Http status code.
-     *
-     * The configured error code only overrides failed responses; successful
-     * responses keep the first three digits of their business code when it is
-     * a valid 2xx status.
-     */
-    protected function formatStatusCode(int $bizCode, string $status): int
-    {
-        $errorCode = $this->config['error_code'] ?? false;
-
-        if (is_int($errorCode) && $errorCode > 0 && $status !== 'success') {
-            return (int) substr((string) $errorCode, 0, 3);
+        $visible = [];
+        foreach ($aliases as $field => $alias) {
+            $visible[$alias] = $fields[$field];
         }
 
-        $statusCode = (int) substr((string) $bizCode, 0, 3);
-
-        return match (true) {
-            $status === 'success' && ($statusCode < 200 || $statusCode > 299) => 200,
-            $status !== 'success' && ($statusCode < 400 || $statusCode > 599) => $status === 'error' ? 400 : 500,
-            default => $statusCode,
-        };
+        return (object) $this->formatFields($visible, $group);
     }
 
     /**
-     * Format paginator meta.
+     * Resolve only visible fields, keyed by their output names.
      *
+     * @param  array<string, mixed>  $fields
      * @return array<string, mixed>
      */
-    protected function formatMeta(mixed $collection): array
+    protected function formatFields(array $fields, string $group = ''): array
     {
-        return match (true) {
-            $collection instanceof CursorPaginator => [
-                'cursor' => [
-                    'current' => $collection->cursor()?->encode(),
-                    'prev' => $collection->previousCursor()?->encode(),
-                    'next' => $collection->nextCursor()?->encode(),
-                    'count' => count($collection->items()),
-                ],
-            ],
-            $collection instanceof LengthAwarePaginator => [
-                'pagination' => [
-                    'count' => count($collection->items()),
-                    'per_page' => $collection->perPage(),
-                    'current_page' => $collection->currentPage(),
-                    'total' => $collection->total(),
-                    'total_pages' => $collection->lastPage(),
-                    'links' => array_filter([
-                        'previous' => $collection->previousPageUrl(),
-                        'next' => $collection->nextPageUrl(),
-                    ]),
-                ],
-            ],
-            $collection instanceof Paginator => [
-                'pagination' => [
-                    'count' => count($collection->items()),
-                    'per_page' => $collection->perPage(),
-                    'current_page' => $collection->currentPage(),
-                    'links' => array_filter([
-                        'previous' => $collection->previousPageUrl(),
-                        'next' => $collection->nextPageUrl(),
-                    ]),
-                ],
-            ],
-            default => [],
-        };
-    }
-
-    /**
-     * Format error.
-     *
-     * @param  array<string, mixed>|object|null  $error
-     * @return object|array<string, mixed>
-     */
-    protected function formatError(array|object|null $error): object|array
-    {
-        return $error === null || $error === [] ? (object) [] : $error;
-    }
-
-    /**
-     * Apply the configured display and alias rules to the response envelope.
-     *
-     * Rules are applied deepest-first so nested paths such as `data.data` are
-     * still reachable after their parent alias is applied.
-     *
-     * @param  array<string, mixed>  $data
-     * @return array<string, mixed>
-     */
-    protected function formatDataFields(array $data): array
-    {
-        $format = $this->config['format'] ?? [];
-        $fields = is_array($format) ? ($format['config'] ?? []) : [];
-        $fields = is_array($fields) ? $fields : [];
-
-        uksort($fields, static function ($a, $b): int {
-            return substr_count((string) $b, '.') <=> substr_count((string) $a, '.');
-        });
-
-        foreach ($fields as $key => $fieldConfig) {
-            if (! is_string($key) || ! Arr::has($data, $key) || ! is_array($fieldConfig)) {
-                continue;
-            }
-
-            $show = (bool) ($fieldConfig['show'] ?? true);
-            $alias = $fieldConfig['alias'] ?? '';
-
-            if (! $show) {
-                Arr::forget($data, $key);
-
-                continue;
-            }
-
-            if (is_string($alias) && $alias !== '' && $alias !== $key) {
-                Arr::set($data, $alias, Arr::get($data, $key));
-                Arr::forget($data, $key);
-            }
-        }
-
-        return $data;
-    }
-
-    /**
-     * Resolve the JSON encoding options used for responses.
-     */
-    protected function encodingOptions(): int
-    {
-        $options = $this->config['encoding_options'] ?? null;
-
-        return is_int($options) ? $options : (JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return array_map(value(...), $fields);
     }
 }

@@ -1,4 +1,5 @@
 .idea
+/.phpactor.json
 *.DS_Store
 /vendor
 /coverage

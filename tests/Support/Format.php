@@ -13,14 +13,15 @@ namespace Jiannei\Response\Laravel\Tests\Support;
 
 class Format extends \Jiannei\Response\Laravel\Support\Format
 {
-    protected function formatDataFields(array $data): array
+    #[\Override]
+    protected function formatFields(array $fields, string $group = ''): array
     {
-        $data = parent::formatDataFields($data);
+        $result = parent::formatFields($fields, $group);
 
-        return array_merge($data, [
-            'extra' => [
-                'time' => time(),
-            ],
-        ]);
+        if ($group === '') {
+            $result['extra'] = ['time' => time()];
+        }
+
+        return $result;
     }
 }
