@@ -50,10 +50,10 @@
 
 ## 快速开始
 
-开发分支需 PHP `^8.3` 和 Laravel `^13.46`。其他版本见[安装与版本](#安装与版本)。
+v7.0.1 需要 PHP `^8.3` 和 Laravel `^13.46`。其他版本见[安装与版本](#安装与版本)。
 
 ```shell
-composer require jiannei/laravel-response
+composer require jiannei/laravel-response "^7.0.1"
 ```
 
 在控制器中使用 `Response` 门面。
@@ -90,9 +90,8 @@ return Response::success(['name' => 'Jiannei']);
 
 | Laravel | 安装命令 |
 | --- | --- |
-| `^13.44.1` | `composer require jiannei/laravel-response "^7.0"` |
-| `^12.74` | `composer require jiannei/laravel-response "^7.0"` |
-| 11.x / 12.0.x–12.73.x | `composer require jiannei/laravel-response "^6.0"` |
+| `^13.46` | `composer require jiannei/laravel-response "^7.0.1"` |
+| 11.x / 12.x | `composer require jiannei/laravel-response "^6.0"` |
 | 9.x / 10.x | `composer require jiannei/laravel-response "^5.0"` |
 | 8.x | `composer require jiannei/laravel-response "^4.0"` |
 | 7.x | `composer require jiannei/laravel-response "^3.0"` |

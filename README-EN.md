@@ -50,10 +50,10 @@ Use the same JSON format for controller responses and exceptions.
 
 ## Quick Start
 
-The development branch requires PHP `^8.3` and Laravel `^13.46`. See [other versions](#installation-and-versions).
+v7.0.1 requires PHP `^8.3` and Laravel `^13.46`. See [Installation and Versions](#installation-and-versions) for older releases.
 
 ```shell
-composer require jiannei/laravel-response
+composer require jiannei/laravel-response "^7.0.1"
 ```
 
 Use the `Response` facade in your controller.
@@ -90,9 +90,8 @@ Default response (HTTP 200)
 
 | Laravel | Install command |
 | --- | --- |
-| `^13.44.1` | `composer require jiannei/laravel-response "^7.0"` |
-| `^12.74` | `composer require jiannei/laravel-response "^7.0"` |
-| 11.x / 12.0.x–12.73.x | `composer require jiannei/laravel-response "^6.0"` |
+| `^13.46` | `composer require jiannei/laravel-response "^7.0.1"` |
+| 11.x / 12.x | `composer require jiannei/laravel-response "^6.0"` |
 | 9.x / 10.x | `composer require jiannei/laravel-response "^5.0"` |
 | 8.x | `composer require jiannei/laravel-response "^4.0"` |
 | 7.x | `composer require jiannei/laravel-response "^3.0"` |
