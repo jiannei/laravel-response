@@ -10,23 +10,27 @@
  */
 
 use Illuminate\Pagination\LengthAwarePaginator;
-use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
-use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Support\Format as CustomFormat;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 uses()->beforeEach(function () {
     $this->useResponseConfig([
-        'format' => ['status' => false, 'code' => true, 'message' => 'msg', 'error' => false],
+        'format' => [
+            'status' => ['show' => false],
+            'code' => ['show' => true],
+            'message' => ['alias' => 'msg'],
+            'error' => ['show' => false],
+        ],
     ]);
-    $this->app->singleton(ResponseFormatter::class, CustomFormat::class);
+    $this->app->singleton(Format::class, CustomFormat::class);
 })->in(__FILE__);
 
 test('custom formatter can add fields only to the outer envelope', function () {
     $response = Response::success(new LengthAwarePaginator([1], 1, 15, 1));
 
-    expect($response->status())->toEqual(HttpStatus::HTTP_OK->value)
+    expect($response->status())->toEqual(HttpResponse::HTTP_OK)
         ->and($response->getData(true))->toHaveKey('extra')
         ->and($response->getData(true)['extra'])->toHaveKey('time')
         ->and($response->getData(true)['data'])->not->toHaveKey('extra');
@@ -36,7 +40,7 @@ test('custom formatter can hide and alias fields', function () {
     $data = Response::success()->getData(true);
 
     expect($data)->toMatchArray([
-        'code' => HttpStatus::HTTP_OK->value,
+        'code' => HttpResponse::HTTP_OK,
         'data' => [],
         'msg' => '操作成功',
     ])->not->toHaveKey('status')
@@ -45,11 +49,11 @@ test('custom formatter can hide and alias fields', function () {
 
 enum CatalogError: int
 {
-    case Missing = HttpStatus::HTTP_NOT_FOUND->value;
+    case Missing = HttpResponse::HTTP_NOT_FOUND;
 }
 
 test('custom localization handles integers and HTTP shortcuts without intercepting business enums', function () {
-    $this->app->instance(ResponseFormatter::class, new class extends Format
+    $this->app->instance(Format::class, new class extends Format
     {
         #[Override]
         protected function localizedMessage(int $code): string
@@ -64,7 +68,7 @@ test('custom localization handles integers and HTTP shortcuts without intercepti
         ->and(Response::fail()->getData()->msg)->toBe('custom-500')
         ->and(Response::errorNotFound()->getData()->msg)->toBe('custom-404')
         ->and(Response::fail(code: 404)->getData()->msg)->toBe('custom-404')
-        ->and(Response::localize(HttpStatus::HTTP_NOT_FOUND)->getData()->msg)->toBe('custom-404')
+        ->and(Response::localize(HttpResponse::HTTP_NOT_FOUND)->getData()->msg)->toBe('custom-404')
         ->and(Response::localize(404001)->getData()->msg)->toBe('custom-404001')
         ->and(Response::errorNotFound('0')->getData()->msg)->toBe('0');
     $this->getJson('/missing')->assertNotFound()->assertJsonPath('msg', 'custom-404');

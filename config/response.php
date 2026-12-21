@@ -1,22 +1,35 @@
 <?php
 
 return [
-    // Keep the HTTP status derived from the business code, or force failures to 200 or 500.
+    // Keep the HTTP status derived from the business code, or use 200 or 500 for all failures.
     'error_code' => false,
-
-    // Translation group shared by business enums and HttpStatus.
-    'locale' => 'enums',
 
     // Set to false to keep the application's exception handler.
     'exception_handler' => true,
 
-    // Map exception classes or interfaces to 4xx/5xx enums, or false for Laravel's handling.
-    'exception' => [],
+    // Exact exception classes take priority over 4xx/5xx status codes.
+    // Map to an error enum, a 4xx/5xx status, or false for Laravel's default response.
+    'exceptions' => [
+        // \DomainException::class => 409,
+        // 422 => \App\Enums\ResponseEnum::VALIDATION_FAILED,
+        // 403 => false,
+    ],
 
-    // Use true to keep a field, false to hide it, or a non-numeric name without dots.
-    // Configure status, code, message, data and error here, and list fields separately.
+    // Set show to false to hide a field without changing its alias.
+    // Visible aliases must be unique at each level.
     'format' => [
-        'error' => (bool) env('APP_DEBUG', false),
-        // 'list' => ['data' => 'items', 'meta' => 'info'],
+        'status' => ['alias' => 'status', 'show' => true],
+        'code' => ['alias' => 'code', 'show' => true],
+        'message' => ['alias' => 'message', 'show' => true],
+        'data' => [
+            'alias' => 'data',
+            'show' => true,
+            // Only resource collections and paginators use these fields.
+            'fields' => [
+                'data' => ['alias' => 'data', 'show' => true],
+                'meta' => ['alias' => 'meta', 'show' => true],
+            ],
+        ],
+        'error' => ['alias' => 'error', 'show' => true],
     ],
 ];

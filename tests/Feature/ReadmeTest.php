@@ -1,8 +1,10 @@
 <?php
 
-use Jiannei\Response\Laravel\Enums\HttpStatus;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 function readmeExamples(string $file, string $language): array
 {
@@ -39,13 +41,18 @@ test('both READMEs link to existing sections and show the same PHP examples', fu
 });
 
 test('the JSON examples match real responses in both languages', function () {
-    config(['app.debug' => false, 'response.format.error' => false, 'response.locale' => 'untranslated']);
+    config(['app.debug' => false]);
+    app()->setLocale('en');
+    Route::get('/form', fn (): never => throw ValidationException::withMessages([
+        'email' => ['Invalid email.', 'Too long.'],
+    ]));
     $examples = [
         'success' => Response::success(['name' => 'Jiannei']),
         'failure' => Response::fail('User not found', ResponseEnum::MODEL_NOT_FOUND),
+        'validation' => $this->getJson('/form')->assertUnprocessable(),
     ];
-    expect($examples['success']->getStatusCode())->toBe(HttpStatus::HTTP_OK->value)
-        ->and($examples['failure']->getStatusCode())->toBe(HttpStatus::HTTP_NOT_FOUND->value);
+    expect($examples['success']->getStatusCode())->toBe(HttpResponse::HTTP_OK)
+        ->and($examples['failure']->getStatusCode())->toBe(HttpResponse::HTTP_NOT_FOUND);
 
     foreach (['README.md', 'README-EN.md'] as $file) {
         $blocks = readmeExamples($file, 'json');

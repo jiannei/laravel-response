@@ -9,13 +9,13 @@
  * with this source code in the file LICENSE.
  */
 
-use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 return [
-    HttpStatus::class => [
-        HttpStatus::HTTP_OK->name => '操作成功',
-        HttpStatus::HTTP_UNAUTHORIZED->name => '授权失败',
+    HttpResponse::class => [
+        HttpResponse::HTTP_OK => '操作成功',
+        HttpResponse::HTTP_UNAUTHORIZED => '授权失败',
     ],
 
     ResponseEnum::class => [

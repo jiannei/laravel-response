@@ -15,85 +15,27 @@ use BackedEnum;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Exceptions\Handler as LaravelHandler;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\ValidationException;
-use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
-use Jiannei\Response\Laravel\Enums\HttpStatus;
-use Jiannei\Response\Laravel\Support\ExceptionRuleResolver;
-use Jiannei\Response\Laravel\Support\ResponseCode;
-use Jiannei\Response\Laravel\Support\ResponseFields;
+use InvalidArgumentException;
+use Jiannei\Response\Laravel\Support\Format;
 use Symfony\Component\HttpFoundation\HeaderBag;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
-use WeakMap;
 
 class Handler extends LaravelHandler
 {
     private const BODY_HEADERS = ['Content-Type', 'Content-Length', 'Content-Encoding', 'Transfer-Encoding', 'ETag'];
 
-    /** @var WeakMap<Throwable, Throwable> */
-    private WeakMap $originalExceptions;
-
-    /**
-     * Track only conversions performed by Laravel. An arbitrary previous
-     * exception must never select a different response rule.
-     */
     #[\Override]
-    protected function prepareException(Throwable $e): Throwable
+    protected function prepareJsonResponse(mixed $request, Throwable $e): JsonResponse
     {
-        $prepared = parent::prepareException($e);
-
-        if ($prepared === $e) {
-            return $e;
+        $status = $e instanceof HttpExceptionInterface ? $e->getStatusCode() : Response::HTTP_INTERNAL_SERVER_ERROR;
+        $response = $this->renderJson($e, $status);
+        if ($response === null) {
+            return parent::prepareJsonResponse($request, $e);
         }
-
-        if (! isset($this->originalExceptions)) {
-            $this->originalExceptions = new WeakMap;
-        }
-
-        $this->originalExceptions[$prepared] = $e;
-
-        return $prepared;
-    }
-
-    #[\Override]
-    protected function prepareJsonResponse($request, Throwable $e): JsonResponse
-    {
-        return $this->exceptionResponse($e) ?? parent::prepareJsonResponse($request, $e);
-    }
-
-    #[\Override]
-    protected function invalidJson($request, ValidationException $exception): JsonResponse
-    {
-        return $this->exceptionResponse($exception) ?? parent::invalidJson($request, $exception);
-    }
-
-    #[\Override]
-    protected function unauthenticated($request, AuthenticationException $exception): Response|JsonResponse|RedirectResponse
-    {
-        if ($this->shouldReturnJson($request, $exception)) {
-            return $this->exceptionResponse($exception)
-                ?? response()->json(['message' => $exception->getMessage()], HttpStatus::HTTP_UNAUTHORIZED->value);
-        }
-
-        $redirect = $exception->redirectTo($request);
-
-        return $redirect ? redirect()->guest($redirect) : response()->noContent(HttpStatus::HTTP_UNAUTHORIZED->value);
-    }
-
-    private function exceptionResponse(Throwable $e): ?JsonResponse
-    {
-        $rules = Config::get('response.exception');
-        $rule = ExceptionRuleResolver::resolve($e, is_array($rules) ? $rules : [], $this->originalExceptions[$e] ?? null);
-
-        if ($rule === false || ($rule === null && $e instanceof HttpExceptionInterface && intdiv($e->getStatusCode(), 100) === 3)) {
-            return null;
-        }
-
-        [$code, $message, $error] = $this->exceptionDefaults($e, $rule);
-        $response = app(ResponseFormatter::class)->make(null, $message, $rule ?? $code, $error);
 
         if ($e instanceof HttpExceptionInterface) {
             $headers = new HeaderBag($e->getHeaders());
@@ -106,59 +48,94 @@ class Handler extends LaravelHandler
         return $response;
     }
 
-    /** @return array{int, string, array<string, mixed>|null} */
-    private function exceptionDefaults(Throwable $e, ?BackedEnum $rule): array
+    #[\Override]
+    protected function invalidJson(mixed $request, ValidationException $exception): JsonResponse
     {
-        $code = match (true) {
-            $e instanceof ValidationException => $e->status,
-            $e instanceof AuthenticationException => HttpStatus::HTTP_UNAUTHORIZED->value,
-            $e instanceof HttpExceptionInterface => $e->getStatusCode(),
-            default => HttpStatus::HTTP_INTERNAL_SERVER_ERROR->value,
-        };
-
-        // Check both statuses before reading any exception messages or validation errors.
-        if (! Config::get('app.debug') && $this->shouldHideException($e, $code, $rule)) {
-            return [$code, '', null];
-        }
-
-        $fields = ResponseFields::aliases();
-        $useMessage = $rule === null && isset($fields['message']);
-        $showError = isset($fields['error']);
-
-        if ($e instanceof ValidationException) {
-            return [
-                $code,
-                $useMessage ? (string) $e->validator->errors()->first() : '',
-                $showError ? $e->errors() : null,
-            ];
-        }
-
-        if ($e instanceof AuthenticationException) {
-            return [$code, $useMessage ? $e->getMessage() : '', null];
-        }
-
-        $message = $useMessage && $e instanceof HttpExceptionInterface && $code !== HttpStatus::HTTP_NOT_FOUND->value
-            ? $e->getMessage()
-            : '';
-
-        return [$code, $message, $showError ? $this->convertExceptionToArray($e) : null];
+        return $this->renderJson($exception, $exception->status) ?? parent::invalidJson($request, $exception);
     }
 
-    private function shouldHideException(Throwable $e, int $code, ?BackedEnum $rule): bool
+    #[\Override]
+    protected function unauthenticated(mixed $request, AuthenticationException $exception): Response
     {
-        if (ResponseCode::isServerError($code)) {
-            return true;
+        if ($this->shouldReturnJson($request, $exception)) {
+            return $this->renderJson($exception, Response::HTTP_UNAUTHORIZED)
+                ?? response()->json(['message' => $exception->getMessage()], Response::HTTP_UNAUTHORIZED);
         }
 
-        $mappedCode = null;
-        if ($rule !== null) {
-            [, $mappedCode, $status] = ResponseCode::resolve($rule);
-            if ($status === 'fail') {
-                return true;
-            }
+        $redirect = $exception->redirectTo($request);
+
+        return $redirect ? redirect()->guest($redirect) : response()->noContent(Response::HTTP_UNAUTHORIZED);
+    }
+
+    private function renderJson(Throwable $exception, int $status): ?JsonResponse
+    {
+        $rules = Config::get('response.exceptions');
+        $rules = is_array($rules) ? $rules : [];
+        $rule = $this->exceptionCode($rules[$exception::class] ?? null);
+        if ($status < 100 || $status >= 600) {
+            $status = Response::HTTP_INTERNAL_SERVER_ERROR;
+        } elseif ($rule === null && $status >= 400) {
+            $rule = $this->exceptionCode($rules[$status] ?? null);
         }
 
-        return $e instanceof HttpExceptionInterface
-            && in_array(HttpStatus::HTTP_NOT_FOUND->value, [$code, $mappedCode], true);
+        if ($rule === false) {
+            return null;
+        }
+
+        if ($rule === null && $status < 400) {
+            return match ($status) {
+                Response::HTTP_NO_CONTENT, Response::HTTP_RESET_CONTENT => (new JsonResponse(status: $status))->setContent(''),
+                default => null,
+            };
+        }
+
+        $formatter = $this->container->make(Format::class);
+        $code = $rule ?? $status;
+        $debug = Config::get('app.debug');
+        if (! $debug && $this->shouldHideDetails($status, $code)) {
+            return $formatter->make(null, '', $code, null);
+        }
+
+        $useMessage = $rule === null && Config::get('response.format.message.show') !== false;
+        $showError = Config::get('response.format.error.show') !== false;
+
+        if ($exception instanceof ValidationException) {
+            $message = $useMessage ? (string) $exception->validator->errors()->first() : '';
+            $error = $showError ? (object) $exception->errors() : null;
+        } elseif ($exception instanceof AuthenticationException) {
+            $message = $useMessage ? $exception->getMessage() : '';
+            $error = null;
+        } else {
+            $message = $useMessage && $exception instanceof HttpExceptionInterface && $status !== Response::HTTP_NOT_FOUND
+                ? $exception->getMessage()
+                : '';
+            $error = $debug && $showError ? $this->convertExceptionToArray($exception) : null;
+        }
+
+        return $formatter->make(null, $message, $code, $error);
+    }
+
+    private function exceptionCode(mixed $rule): int|BackedEnum|false|null
+    {
+        if (is_int($rule)) {
+            return $rule >= 400 && $rule < 600 ? $rule : null;
+        }
+
+        if (! $rule instanceof BackedEnum) {
+            return $rule === false ? false : null;
+        }
+
+        try {
+            return Format::resolveCode($rule)[2] === 'success' ? null : $rule;
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+    }
+
+    private function shouldHideDetails(int $status, int|BackedEnum $code): bool
+    {
+        $mappedStatus = is_int($code) ? $code : Format::resolveCode($code)[1];
+
+        return $status >= 500 || $mappedStatus >= 500;
     }
 }

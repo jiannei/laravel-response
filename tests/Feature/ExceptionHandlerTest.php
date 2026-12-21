@@ -17,11 +17,11 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
-use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
-use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Http\Exceptions\Handler;
 use Jiannei\Response\Laravel\Support\Facades\Response;
+use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
@@ -39,70 +39,70 @@ test('handler renders validation exceptions through the module', function () {
     $this->getJson('/validation')
         ->assertUnprocessable()
         ->assertJsonPath('status', 'error')
-        ->assertJsonPath('code', HttpStatus::HTTP_UNPROCESSABLE_ENTITY->value)
+        ->assertJsonPath('code', HttpResponse::HTTP_UNPROCESSABLE_ENTITY)
         ->assertJsonPath('message', 'The email field is required.')
         ->assertJsonPath('error.email.0', 'The email field is required.');
 });
 
 test('validation keeps its custom status unless mapped to a business code', function () {
     Route::get('/duplicate', fn () => throw ValidationException::withMessages(['email' => 'Duplicate'])
-        ->status(HttpStatus::HTTP_CONFLICT->value));
+        ->status(HttpResponse::HTTP_CONFLICT));
 
     $this->getJson('/duplicate')->assertConflict()
-        ->assertJsonPath('code', HttpStatus::HTTP_CONFLICT->value)
+        ->assertJsonPath('code', HttpResponse::HTTP_CONFLICT)
         ->assertJsonPath('message', 'Duplicate');
-    config(['response.exception' => [ValidationException::class => ResponseEnum::VALIDATION_FAILED]]);
+    config(['response.exceptions' => [ValidationException::class => ResponseEnum::VALIDATION_FAILED]]);
     $this->getJson('/duplicate')->assertUnprocessable()->assertJsonPath('code', 422001);
 });
 
 test('production validation errors hide messages and fields if either status is 5xx', function (
-    HttpStatus $status,
+    int $status,
     ?ResponseEnum $rule,
-    bool|string $details,
+    ?string $details,
 ) {
     config([
         'app.debug' => false,
-        'response.format.error' => $details,
-        'response.exception' => $rule ? [ValidationException::class => $rule] : [],
+        'response.format.error' => ['alias' => $details ?? 'error', 'show' => $details !== null],
+        'response.exceptions' => $rule ? [ValidationException::class => $rule] : [],
     ]);
     Route::get('/validation', fn () => throw ValidationException::withMessages([
         'email' => ['private_marker', 'another_marker'],
-    ])->status($status->value));
+    ])->status($status));
 
     $expected = Response::fail(code: $rule ?? $status);
     $response = $this->getJson('/validation')->assertStatus($expected->status())
-        ->assertJsonPath('code', ($rule ?? $status)->value)
+        ->assertJsonPath('code', $rule?->value ?? $status)
         ->assertJsonPath('message', $expected->getData()->message)
         ->assertDontSee('private_marker')->assertDontSee('another_marker');
-    if ($details === false) {
+    if ($details === null) {
         $response->assertJsonMissingPath('error');
     } else {
         expect($response->getData()->details)->toEqual(new stdClass);
     }
 })->with([
-    'custom status, hidden details' => [HttpStatus::HTTP_SERVICE_UNAVAILABLE, null, false],
-    'custom status, visible details' => [HttpStatus::HTTP_SERVICE_UNAVAILABLE, null, 'details'],
-    'client error mapped to server error' => [HttpStatus::HTTP_UNPROCESSABLE_ENTITY, ResponseEnum::UNAVAILABLE, 'details'],
-    'server error mapped to client error' => [HttpStatus::HTTP_SERVICE_UNAVAILABLE, ResponseEnum::VALIDATION_FAILED, 'details'],
+    'custom status, hidden details' => [HttpResponse::HTTP_SERVICE_UNAVAILABLE, null, null],
+    'custom status, visible details' => [HttpResponse::HTTP_SERVICE_UNAVAILABLE, null, 'details'],
+    'client error mapped to server error' => [HttpResponse::HTTP_UNPROCESSABLE_ENTITY, ResponseEnum::UNAVAILABLE, 'details'],
+    'server error mapped to client error' => [HttpResponse::HTTP_SERVICE_UNAVAILABLE, ResponseEnum::VALIDATION_FAILED, 'details'],
 ]);
 
-test('validation retains field messages for client errors and debugging', function (HttpStatus $status, bool $debug) {
-    config(['app.debug' => $debug, 'response.format.error' => true]);
+test('validation retains field messages for client errors and debugging', function (int $status, bool $debug) {
+    config(['app.debug' => $debug, 'response.format.error.show' => true]);
     Route::get('/validation', fn () => throw ValidationException::withMessages(['email' => 'Invalid'])
-        ->status($status->value));
+        ->status($status));
 
-    $this->getJson('/validation')->assertStatus($status->value)
+    $this->getJson('/validation')->assertStatus($status)
         ->assertJsonPath('message', 'Invalid')->assertJsonPath('error.email.0', 'Invalid');
 })->with([
-    [HttpStatus::HTTP_NOT_FOUND, false],
-    [HttpStatus::HTTP_CONFLICT, false],
-    [HttpStatus::HTTP_UNPROCESSABLE_ENTITY, false],
-    [HttpStatus::HTTP_SERVICE_UNAVAILABLE, true],
+    [HttpResponse::HTTP_NOT_FOUND, false],
+    [HttpResponse::HTTP_CONFLICT, false],
+    [HttpResponse::HTTP_UNPROCESSABLE_ENTITY, false],
+    [HttpResponse::HTTP_SERVICE_UNAVAILABLE, true],
 ]);
 
-test('handler omits error when the error field is hidden', function () {
+test('hiding the error field keeps the first validation message', function () {
     $this->useResponseConfig([
-        'format' => ['error' => false],
+        'format' => ['error' => ['show' => false]],
     ]);
 
     Route::get('/validation-hidden', function () {
@@ -126,119 +126,125 @@ test('handler renders authentication exceptions through the module', function ()
     $this->getJson('/auth')
         ->assertUnauthorized()
         ->assertJsonPath('status', 'error')
-        ->assertJsonPath('code', HttpStatus::HTTP_UNAUTHORIZED->value)
+        ->assertJsonPath('code', HttpResponse::HTTP_UNAUTHORIZED)
         ->assertJsonPath('message', 'Login required.');
 });
 
 test('handler keeps the status and message of unconfigured http exceptions', function () {
-    Route::get('/teapot', fn () => abort(HttpStatus::HTTP_I_AM_A_TEAPOT->value, 'Teapot'));
+    Route::get('/teapot', fn () => abort(HttpResponse::HTTP_I_AM_A_TEAPOT, 'Teapot'));
 
     $this->getJson('/teapot')
-        ->assertStatus(HttpStatus::HTTP_I_AM_A_TEAPOT->value)
+        ->assertStatus(HttpResponse::HTTP_I_AM_A_TEAPOT)
         ->assertJsonPath('status', 'error')
-        ->assertJsonPath('code', HttpStatus::HTTP_I_AM_A_TEAPOT->value)
+        ->assertJsonPath('code', HttpResponse::HTTP_I_AM_A_TEAPOT)
         ->assertJsonPath('message', 'Teapot')
         ->assertJsonPath('error.message', 'Teapot');
 });
 
-test('mapped HTTP exceptions preserve Unicode and response headers', function (BackedEnum $case, string $message) {
+test('mapped HTTP exceptions preserve Unicode and response headers', function (int|BackedEnum $case, string $message) {
     $this->useResponseConfig([
-        'exception' => [UnauthorizedHttpException::class => $case],
+        'exceptions' => [UnauthorizedHttpException::class => $case],
     ]);
 
     Route::get('/unauthorized', fn () => throw new UnauthorizedHttpException('Bearer', 'Original'));
 
     $response = $this->getJson('/unauthorized');
     $response->assertUnauthorized()->assertHeader('WWW-Authenticate', 'Bearer')
-        ->assertJsonPath('code', $case->value)->assertJsonPath('message', $message);
+        ->assertJsonPath('code', $case instanceof BackedEnum ? $case->value : $case)->assertJsonPath('message', $message);
 
     expect($response->getContent())->toContain($message);
 })->with([
     'business code' => [ResponseEnum::UNAUTHENTICATED, '请先登录'],
-    'HTTP status' => [HttpStatus::HTTP_UNAUTHORIZED, '授权失败'],
+    'HTTP status' => [HttpResponse::HTTP_UNAUTHORIZED, '授权失败'],
 ]);
 
-test('production HTTP server errors never expose the exception, even through aliases', function (HttpStatus $status, bool|string $details) {
-    config(['app.debug' => false, 'response.format.error' => $details, 'response.format.message' => 'msg']);
-    Route::get('/down', fn () => abort($status->value, 'private_marker', ['Retry-After' => '30']));
+test('production HTTP server errors never expose the exception, even through aliases', function (int $status, ?string $details) {
+    config([
+        'app.debug' => false,
+        'response.format.error' => ['alias' => $details ?? 'error', 'show' => $details !== null],
+        'response.format.message.alias' => 'msg',
+    ]);
+    Route::get('/down', fn () => abort($status, 'private_marker', ['Retry-After' => '30']));
 
-    $response = $this->getJson('/down')->assertStatus($status->value)->assertHeader('Retry-After', '30')
-        ->assertJsonPath('status', 'fail')->assertJsonPath('code', $status->value)
+    $response = $this->getJson('/down')->assertStatus($status)->assertHeader('Retry-After', '30')
+        ->assertJsonPath('status', 'fail')->assertJsonPath('code', $status)
         ->assertJsonPath('msg', Response::fail(code: $status)->getData()->msg)
         ->assertDontSee('private_marker');
-    if ($details === false) {
+    if ($details === null) {
         $response->assertJsonMissingPath('error');
     } else {
-        $name = $details === true ? 'error' : $details;
-        expect($response->getData()->$name)->toEqual(new stdClass);
+        expect($response->getData()->$details)->toEqual(new stdClass);
     }
 })->with([
-    [HttpStatus::HTTP_INTERNAL_SERVER_ERROR, false],
-    [HttpStatus::HTTP_BAD_GATEWAY, true],
-    [HttpStatus::HTTP_SERVICE_UNAVAILABLE, false],
-    [HttpStatus::HTTP_SERVICE_UNAVAILABLE, 'details'],
-    [HttpStatus::HTTP_GATEWAY_TIMEOUT, true],
+    [HttpResponse::HTTP_INTERNAL_SERVER_ERROR, null],
+    [HttpResponse::HTTP_BAD_GATEWAY, 'error'],
+    [HttpResponse::HTTP_SERVICE_UNAVAILABLE, null],
+    [HttpResponse::HTTP_SERVICE_UNAVAILABLE, 'details'],
+    [HttpResponse::HTTP_GATEWAY_TIMEOUT, 'error'],
 ]);
 
 test('a production HTTP error uses its translated message while debug mode keeps the original', function () {
-    config(['app.debug' => false, 'response.format.error' => true]);
-    app('translator')->addLines(['enums.'.HttpStatus::class.'.HTTP_SERVICE_UNAVAILABLE' => '暂不可用'], 'zh_CN');
-    Route::get('/down', fn () => abort(HttpStatus::HTTP_SERVICE_UNAVAILABLE->value, 'private_marker'));
-    Route::get('/client', fn () => abort(HttpStatus::HTTP_I_AM_A_TEAPOT->value, 'Teapot'));
+    config(['app.debug' => false, 'response.format.error.show' => true]);
+    app('translator')->addLines(['enums.'.HttpResponse::class.'.'.HttpResponse::HTTP_SERVICE_UNAVAILABLE => '暂不可用'], 'zh_CN');
+    Route::get('/down', fn () => abort(HttpResponse::HTTP_SERVICE_UNAVAILABLE, 'private_marker'));
+    Route::get('/client', fn () => abort(HttpResponse::HTTP_I_AM_A_TEAPOT, 'Teapot'));
 
     $this->getJson('/down')->assertServiceUnavailable()->assertJsonPath('message', '暂不可用')->assertDontSee('private_marker');
-    $this->getJson('/client')->assertStatus(HttpStatus::HTTP_I_AM_A_TEAPOT->value)
-        ->assertJsonPath('message', 'Teapot')->assertJsonPath('error.message', 'Teapot');
+    $this->getJson('/client')->assertStatus(HttpResponse::HTTP_I_AM_A_TEAPOT)
+        ->assertJsonPath('message', 'Teapot')->assertJsonPath('error', []);
     config(['app.debug' => true]);
     $this->getJson('/down')->assertJsonPath('message', 'private_marker')->assertJsonPath('error.message', 'private_marker');
 });
 
-test('server errors are sanitized before mapping or HTTP overrides can mask them', function (
-    HttpStatus $source,
+test('production 4xx mappings never expose the original message in error', function (): void {
+    config(['app.debug' => false, 'response.exceptions' => [400 => ResponseEnum::CLIENT_PARAMETER_ERROR]]);
+    Route::get('/bad-input', fn (): never => abort(400, 'private_marker'));
+
+    $result = $this->getJson('/bad-input')->assertBadRequest()
+        ->assertJsonPath('message', '参数错误')
+        ->assertDontSee('private_marker');
+
+    expect($result->getData()->error)->toEqual(new stdClass);
+});
+
+test('server errors stay private when the business code changes the HTTP status', function (
+    int $source,
     BackedEnum $mapped,
-    int|false $override,
-    HttpStatus $expected,
+    int $expected,
 ) {
     config([
         'app.debug' => false,
-        'response.format.error' => 'details',
-        'response.error_code' => $override,
-        'response.exception' => [HttpException::class => $mapped],
+        'response.format.error.alias' => 'details',
+        'response.exceptions' => [$source => $mapped],
     ]);
     app('translator')->addLines(['enums.'.$mapped::class.'.'.$mapped->name => 'Public message'], 'zh_CN');
-    Route::get('/mapped', fn () => abort($source->value, 'private_marker'));
+    Route::get('/mapped', fn () => abort($source, 'private_marker'));
 
-    $this->getJson('/mapped')->assertStatus($expected->value)->assertJsonPath('code', $mapped->value)
+    $this->getJson('/mapped')->assertStatus($expected)->assertJsonPath('code', $mapped->value)
         ->assertDontSee('private_marker')->assertJsonPath('message', 'Public message');
 })->with([
-    [HttpStatus::HTTP_SERVICE_UNAVAILABLE, ResponseEnum::UNAVAILABLE, false, HttpStatus::HTTP_SERVICE_UNAVAILABLE],
-    [HttpStatus::HTTP_SERVICE_UNAVAILABLE, ResponseEnum::MODEL_NOT_FOUND, HttpStatus::HTTP_OK->value, HttpStatus::HTTP_OK],
-    [
-        HttpStatus::HTTP_FORBIDDEN,
-        ResponseEnum::SYSTEM_ERROR,
-        HttpStatus::HTTP_INTERNAL_SERVER_ERROR->value,
-        HttpStatus::HTTP_INTERNAL_SERVER_ERROR,
-    ],
+    [HttpResponse::HTTP_SERVICE_UNAVAILABLE, ResponseEnum::UNAVAILABLE, HttpResponse::HTTP_SERVICE_UNAVAILABLE],
+    [HttpResponse::HTTP_SERVICE_UNAVAILABLE, ResponseEnum::MODEL_NOT_FOUND, HttpResponse::HTTP_NOT_FOUND],
+    [HttpResponse::HTTP_FORBIDDEN, ResponseEnum::SYSTEM_ERROR, HttpResponse::HTTP_INTERNAL_SERVER_ERROR],
 ]);
 
-test('a custom formatter receives no protected exception details in production', function (HttpStatus $source) {
-    config(['app.debug' => false, 'response.format.message' => false, 'response.format.error' => true]);
-    $status = $source->value;
-    $this->mock(ResponseFormatter::class)->shouldReceive('make')
+test('a custom formatter receives no protected exception details in production', function (int $status) {
+    config(['app.debug' => false, 'response.format.message.show' => false, 'response.format.error.show' => true]);
+    $this->mock(Format::class)->shouldReceive('make')
         ->once()->with(null, '', $status, null)->andReturn(response()->json(['public' => true], $status));
     Route::get('/down', fn () => abort($status, 'private_marker'));
 
     $this->getJson('/down')->assertStatus($status)->assertExactJson(['public' => true]);
-})->with([HttpStatus::HTTP_NOT_FOUND, HttpStatus::HTTP_SERVICE_UNAVAILABLE]);
+})->with([HttpResponse::HTTP_NOT_FOUND, HttpResponse::HTTP_SERVICE_UNAVAILABLE]);
 
 test('a mapped server error without a translation falls back to public HTTP text', function () {
-    app('translator')->addLines(['enums.'.HttpStatus::class.'.HTTP_SERVICE_UNAVAILABLE' => '暂不可用'], 'zh_CN');
+    app('translator')->addLines(['enums.'.HttpResponse::class.'.'.HttpResponse::HTTP_SERVICE_UNAVAILABLE => '暂不可用'], 'zh_CN');
     config([
         'app.debug' => false,
-        'response.format.error' => true,
-        'response.exception' => [HttpException::class => ResponseEnum::UNAVAILABLE],
+        'response.format.error.show' => true,
+        'response.exceptions' => [503 => ResponseEnum::UNAVAILABLE],
     ]);
-    Route::get('/down', fn () => abort(HttpStatus::HTTP_SERVICE_UNAVAILABLE->value, 'private_marker', ['Retry-After' => '30']));
+    Route::get('/down', fn () => abort(HttpResponse::HTTP_SERVICE_UNAVAILABLE, 'private_marker', ['Retry-After' => '30']));
 
     $this->getJson('/down')->assertServiceUnavailable()->assertHeader('Retry-After', '30')
         ->assertJsonPath('code', 5030001)->assertJsonPath('message', 'Service Unavailable')
@@ -253,18 +259,18 @@ test('handler renders generic throwables through the module', function () {
     $this->getJson('/boom')
         ->assertInternalServerError()
         ->assertJsonPath('status', 'fail')
-        ->assertJsonPath('code', HttpStatus::HTTP_INTERNAL_SERVER_ERROR->value)
+        ->assertJsonPath('code', HttpResponse::HTTP_INTERNAL_SERVER_ERROR)
         ->assertJsonPath('message', 'Internal Server Error');
 });
 
 test('handler falls through when the exception is opted out', function () {
     $this->useResponseConfig([
-        'exception' => [
+        'exceptions' => [
             NotFoundHttpException::class => false,
         ],
     ]);
 
-    Route::get('/missing-opt-out', fn () => abort(HttpStatus::HTTP_NOT_FOUND->value, 'Original message'));
+    Route::get('/missing-opt-out', fn () => abort(HttpResponse::HTTP_NOT_FOUND, 'Original message'));
 
     $this->getJson('/missing-opt-out')
         ->assertNotFound()
@@ -274,7 +280,7 @@ test('handler falls through when the exception is opted out', function () {
 
 test('validation opt-out maps to the parent invalidJson hook', function () {
     $this->useResponseConfig([
-        'exception' => [
+        'exceptions' => [
             ValidationException::class => false,
         ],
     ]);
@@ -293,7 +299,7 @@ test('validation opt-out maps to the parent invalidJson hook', function () {
 
 test('authentication opt-out maps to the parent unauthenticated hook', function () {
     $this->useResponseConfig([
-        'exception' => [
+        'exceptions' => [
             AuthenticationException::class => false,
         ],
     ]);
@@ -317,20 +323,20 @@ test('non-json authentication requests still redirect', function () {
     $this->get('/auth-web')->assertRedirect('/login');
 });
 
-test('model rules take priority over the HTTP wrapper without changing route 404s', function () {
-    $this->useResponseConfig(['exception' => [
+test('the prepared HTTP opt-out applies to both model and route 404s', function () {
+    $this->useResponseConfig(['exceptions' => [
         ModelNotFoundException::class => ResponseEnum::MODEL_NOT_FOUND,
         NotFoundHttpException::class => false,
     ]]);
 
     Route::get('/model', fn () => throw (new ModelNotFoundException)->setModel('Example', 42));
 
-    $this->getJson('/model')->assertNotFound()->assertJsonPath('message', '数据未找到')->assertJsonPath('code', 404001);
+    $this->getJson('/model')->assertNotFound()->assertJsonMissingPath('status');
     $this->getJson('/unknown')->assertNotFound()->assertJsonMissingPath('status');
 });
 
 test('a model without an explicit rule inherits the configured HTTP rule', function () {
-    $this->useResponseConfig(['exception' => [
+    $this->useResponseConfig(['exceptions' => [
         NotFoundHttpException::class => ResponseEnum::MODEL_NOT_FOUND,
     ]]);
     Route::get('/model', fn () => throw new ModelNotFoundException);
@@ -338,71 +344,51 @@ test('a model without an explicit rule inherits the configured HTTP rule', funct
     $this->getJson('/model')->assertJsonPath('message', '数据未找到')->assertJsonPath('code', 404001);
 });
 
-test('an original exception opt-out takes priority over the HTTP rule', function () {
-    $this->useResponseConfig(['exception' => [
+test('the prepared HTTP rule takes priority over an original exception opt-out', function () {
+    $this->useResponseConfig(['exceptions' => [
         ModelNotFoundException::class => false,
         NotFoundHttpException::class => ResponseEnum::MODEL_NOT_FOUND,
     ]]);
     Route::get('/model', fn () => throw new ModelNotFoundException);
 
-    $this->getJson('/model')->assertNotFound()->assertJsonMissingPath('status');
+    $this->getJson('/model')->assertNotFound()->assertJsonPath('code', 404001);
 });
 
-test('exception rules prefer the nearest parent before interfaces and ignore unrelated causes', function () {
-    $this->useResponseConfig(['exception' => [
+test('parent classes, interfaces and previous exceptions do not match a concrete exception', function (): void {
+    config(['response.exceptions' => [
         HttpExceptionInterface::class => ResponseEnum::SYSTEM_ERROR,
         HttpException::class => ResponseEnum::CLIENT_PARAMETER_ERROR,
         LogicException::class => ResponseEnum::SYSTEM_UNAVAILABLE,
     ]]);
+    Route::get('/limited', fn (): never => throw new TooManyRequestsHttpException(60, 'Slow', new LogicException));
 
-    Route::get('/limited', fn () => throw new TooManyRequestsHttpException(60, 'Slow', new LogicException));
-    $this->getJson('/limited')->assertJsonPath('message', '参数错误');
-
-    config(['response.exception' => [HttpExceptionInterface::class => ResponseEnum::SYSTEM_ERROR]]);
-    $this->getJson('/limited')->assertJsonPath('message', '服务器错误');
+    $this->getJson('/limited')->assertTooManyRequests()->assertJsonPath('code', 429)->assertJsonPath('message', 'Slow');
 });
 
-test('specific HTTP parents and interfaces take precedence over generic exception rules', function () {
-    Route::get('/model', fn () => throw new ModelNotFoundException);
-    Route::get('/plain', fn () => throw new LogicException);
-
-    foreach ([Exception::class, RuntimeException::class] as $parent) {
-        config(['response.exception' => [$parent => ResponseEnum::SYSTEM_ERROR, HttpException::class => false]]);
-        $this->getJson('/model')->assertNotFound()->assertJsonMissingPath('status');
-        $this->getJson('/missing')->assertNotFound()->assertJsonMissingPath('status');
-    }
-
-    config(['response.exception' => [
-        Throwable::class => false,
-        Exception::class => ResponseEnum::SYSTEM_ERROR,
-        HttpExceptionInterface::class => false,
+test('only an exact exception class overrides an HTTP status mapping', function (): void {
+    config(['response.exceptions' => [
+        HttpException::class => false,
+        404 => ResponseEnum::MODEL_NOT_FOUND,
+        RuntimeException::class => ResponseEnum::SYSTEM_ERROR,
     ]]);
-    $this->getJson('/model')->assertNotFound()->assertJsonMissingPath('status');
+    Route::get('/model', fn (): never => throw new ModelNotFoundException);
+    Route::get('/plain', fn (): never => throw new RuntimeException);
+
+    $this->getJson('/model')->assertNotFound()->assertJsonPath('code', 404001);
+    $this->getJson('/missing')->assertNotFound()->assertJsonPath('code', 404001);
     $this->getJson('/plain')->assertInternalServerError()->assertJsonPath('code', 500001);
 });
 
-test('HTTP interface opt-out beats the Throwable fallback in either order', function (bool $reverse) {
+test('class opt-out wins over a status mapping regardless of configuration order', function (bool $reverse): void {
     $rules = [
-        Throwable::class => ResponseEnum::SYSTEM_ERROR,
-        HttpExceptionInterface::class => false,
+        404 => ResponseEnum::MODEL_NOT_FOUND,
+        NotFoundHttpException::class => false,
     ];
-    $this->useResponseConfig(['exception' => $reverse ? array_reverse($rules) : $rules]);
+    config(['response.exceptions' => $reverse ? array_reverse($rules, true) : $rules]);
+    Route::get('/model', fn (): never => throw new ModelNotFoundException);
 
-    Route::get('/model', fn () => throw new ModelNotFoundException);
-    Route::get('/teapot', fn () => abort(HttpStatus::HTTP_I_AM_A_TEAPOT->value, 'Teapot'));
-    Route::get('/limit', fn () => throw new TooManyRequestsHttpException(60));
-    Route::get('/boom', fn () => throw new RuntimeException);
-
-    foreach ([
-        '/model' => HttpStatus::HTTP_NOT_FOUND,
-        '/missing' => HttpStatus::HTTP_NOT_FOUND,
-        '/teapot' => HttpStatus::HTTP_I_AM_A_TEAPOT,
-        '/limit' => HttpStatus::HTTP_TOO_MANY_REQUESTS,
-    ] as $url => $status) {
-        $this->getJson($url)->assertStatus($status->value)->assertJsonMissingPath('status');
-    }
-
-    $this->getJson('/boom')->assertInternalServerError()->assertJsonPath('code', 500001);
+    $this->getJson('/model')->assertNotFound()->assertJsonMissingPath('code');
+    $this->getJson('/missing')->assertNotFound()->assertJsonMissingPath('code');
 })->with([true, false]);
 
 test('unmapped HTTP exceptions preserve headers', function () {
@@ -411,27 +397,14 @@ test('unmapped HTTP exceptions preserve headers', function () {
     $this->getJson('/limit')->assertTooManyRequests()->assertHeader('Retry-After', '30')->assertHeader('X-Custom', 'original');
 });
 
-interface DomainFailure {}
+test('an interface rule leaves the original status or its explicit mapping in effect', function (): void {
+    Route::get('/limit', fn (): never => throw new TooManyRequestsHttpException(60));
+    config(['response.exceptions' => [HttpExceptionInterface::class => false]]);
 
-interface PaymentFailure extends DomainFailure {}
+    $this->getJson('/limit')->assertTooManyRequests()->assertJsonPath('code', 429);
 
-interface RetryableFailure {}
-
-test('child interfaces beat their parents and unrelated interfaces follow configuration order', function () {
-    $rules = [
-        Throwable::class => false,
-        DomainFailure::class => ResponseEnum::SYSTEM_ERROR,
-        RetryableFailure::class => ResponseEnum::SYSTEM_UNAVAILABLE,
-        PaymentFailure::class => ResponseEnum::CLIENT_PARAMETER_ERROR,
-    ];
-    config(['response.exception' => $rules]);
-    Route::get('/payment', fn () => throw new class extends RuntimeException implements PaymentFailure, RetryableFailure {});
-
-    $this->getJson('/payment')->assertJsonPath('code', 500002);
-
-    unset($rules[RetryableFailure::class]);
-    config(['response.exception' => $rules]);
-    $this->getJson('/payment')->assertJsonPath('code', 400001);
+    config(['response.exceptions' => [HttpExceptionInterface::class => false, 429 => ResponseEnum::UNAVAILABLE]]);
+    $this->getJson('/limit')->assertServiceUnavailable()->assertJsonPath('code', 5030001);
 });
 
 test('authentication respects the application JSON rendering callback', function () {
@@ -444,16 +417,16 @@ test('authentication respects the application JSON rendering callback', function
     $this->getJson('/web/auth')->assertRedirect('/login');
 });
 
-test('one error alias applies to validation, business and server errors', function () {
+test('error aliases apply to business, server and validation errors', function () {
     $this->useResponseConfig([
-        'format' => ['error' => 'details'],
+        'format' => ['error' => ['alias' => 'details']],
     ]);
     Route::get('/validation', fn () => throw ValidationException::withMessages(['email' => 'Required']));
     Route::get('/failure', fn () => throw new RuntimeException('Internal'));
 
     $this->getJson('/validation')->assertJsonPath('details.email.0', 'Required')->assertJsonMissingPath('error');
     $this->getJson('/failure')->assertJsonStructure(['details'])->assertJsonMissingPath('error');
-    expect(Response::fail('Bad', HttpStatus::HTTP_BAD_REQUEST, ['reason' => 'Bad'])->getData(true))
+    expect(Response::fail('Bad', HttpResponse::HTTP_BAD_REQUEST, ['reason' => 'Bad'])->getData(true))
         ->toHaveKey('details.reason', 'Bad')->not->toHaveKey('error');
 });
 
@@ -470,7 +443,7 @@ test('HTTP exceptions retain protocol headers', function (string $type, string $
 ]);
 
 test('hiding the error field suppresses exception details even in debug mode', function () {
-    $this->useResponseConfig(['format' => ['error' => false]]);
+    $this->useResponseConfig(['format' => ['error' => ['show' => false]]]);
     $this->app->instance(ExceptionHandler::class, new class($this->app) extends Handler
     {
         protected function convertExceptionToArray(Throwable $e): array
@@ -484,7 +457,7 @@ test('hiding the error field suppresses exception details even in debug mode', f
 });
 
 test('enum mapping localizes authentication exceptions in the active request language', function () {
-    $this->useResponseConfig(['exception' => [AuthenticationException::class => ResponseEnum::UNAUTHENTICATED]]);
+    $this->useResponseConfig(['exceptions' => [AuthenticationException::class => ResponseEnum::UNAUTHENTICATED]]);
     Route::get('/auth', fn () => throw new AuthenticationException('Original message'));
 
     $this->getJson('/auth')->assertUnauthorized()->assertJsonPath('code', 401001)->assertJsonPath('message', '请先登录');
@@ -495,28 +468,28 @@ test('enum mapping localizes authentication exceptions in the active request lan
 
 test('a mapped validation exception retains field errors and uses the enum code and translation', function (
     ResponseEnum $rule,
-    HttpStatus $status,
+    int $status,
     string $message,
 ) {
     config([
         'app.debug' => false,
-        'response.format.error' => true,
-        'response.exception' => [ValidationException::class => $rule],
+        'response.format.error.show' => true,
+        'response.exceptions' => [ValidationException::class => $rule],
     ]);
     Route::get('/validation', fn () => throw ValidationException::withMessages(['email' => 'Required']));
 
-    $this->getJson('/validation')->assertStatus($status->value)->assertJsonPath('code', $rule->value)
+    $this->getJson('/validation')->assertStatus($status)->assertJsonPath('code', $rule->value)
         ->assertJsonPath('message', $message)->assertJsonPath('error.email.0', 'Required');
 })->with([
-    [ResponseEnum::VALIDATION_FAILED, HttpStatus::HTTP_UNPROCESSABLE_ENTITY, '验证失败'],
-    [ResponseEnum::MODEL_NOT_FOUND, HttpStatus::HTTP_NOT_FOUND, '数据未找到'],
+    [ResponseEnum::VALIDATION_FAILED, HttpResponse::HTTP_UNPROCESSABLE_ENTITY, '验证失败'],
+    [ResponseEnum::MODEL_NOT_FOUND, HttpResponse::HTTP_NOT_FOUND, '数据未找到'],
 ]);
 
 test('an untranslated exception uses the mapped status description without exposing the exception message', function () {
+    app()->setLocale('en');
     $this->useResponseConfig([
-        'locale' => 'untranslated',
-        'exception' => [RuntimeException::class => ResponseEnum::MODEL_NOT_FOUND],
-        'format' => ['error' => false],
+        'exceptions' => [RuntimeException::class => ResponseEnum::MODEL_NOT_FOUND],
+        'format' => ['error' => ['show' => false]],
     ]);
     Route::get('/mapped', fn () => throw new RuntimeException('Internal details'));
 
@@ -524,81 +497,81 @@ test('an untranslated exception uses the mapped status description without expos
         ->assertJsonPath('message', 'Not Found')->assertDontSee('Internal details');
 });
 
-test('default rules do not mask catch-all enum mappings', function () {
-    expect(config('response.exception'))->toBe([]);
-    $this->useResponseConfig(['exception' => [Throwable::class => ResponseEnum::SYSTEM_ERROR]]);
+test('a Throwable rule does not intercept authentication, validation or routing errors', function (): void {
+    expect(config('response.exceptions'))->toBe([]);
+    $this->useResponseConfig(['exceptions' => [Throwable::class => ResponseEnum::SYSTEM_ERROR]]);
     Route::get('/auth', fn () => throw new AuthenticationException);
     Route::get('/validation', fn () => throw ValidationException::withMessages(['email' => 'Required']));
 
-    foreach (['/auth', '/validation', '/missing'] as $uri) {
-        $this->getJson($uri)->assertInternalServerError()->assertJsonPath('code', 500001)->assertJsonPath('message', '服务器错误');
+    foreach (['/auth' => 401, '/validation' => 422, '/missing' => 404] as $uri => $status) {
+        $this->getJson($uri)->assertStatus($status)->assertJsonPath('code', $status);
     }
 });
 
 test('default 404 messages stay localized without exposing the original model or route', function () {
-    config(['app.debug' => true, 'response.format.error' => true]);
+    config(['app.debug' => true, 'response.format.error.show' => true]);
     Route::get('/model', fn () => throw (new ModelNotFoundException)->setModel('Example', 42));
     $this->getJson('/model')->assertNotFound()->assertJsonPath('message', 'Not Found');
     $this->getJson('/missing')->assertNotFound()->assertJsonPath('message', 'Not Found');
-    app('translator')->addLines(['enums.'.HttpStatus::class.'.HTTP_NOT_FOUND' => '未找到'], 'zh_CN');
+    app('translator')->addLines(['enums.'.HttpResponse::class.'.'.HttpResponse::HTTP_NOT_FOUND => '未找到'], 'zh_CN');
     $this->getJson('/missing')->assertNotFound()->assertJsonPath('message', '未找到');
     $this->getJson('/model')->assertJsonPath('message', '未找到');
 
     Route::get('/denied', fn () => throw (new AuthorizationException)->asNotFound());
-    Route::get('/generic', fn () => throw new HttpException(HttpStatus::HTTP_NOT_FOUND->value, 'Internal message'));
+    Route::get('/generic', fn () => throw new HttpException(HttpResponse::HTTP_NOT_FOUND, 'Internal message'));
     $this->getJson('/denied')->assertNotFound()->assertJsonPath('message', '未找到');
     $this->getJson('/generic')->assertNotFound()->assertJsonPath('message', '未找到')
         ->assertJsonPath('error.message', 'Internal message');
 });
 
-test('production HTTP 404s hide model, route and authorization details', function (bool|string $details) {
-    config(['app.debug' => false, 'response.format.error' => $details, 'response.format.message' => 'msg']);
-    app('translator')->addLines(['enums.'.HttpStatus::class.'.HTTP_NOT_FOUND' => '未找到'], 'zh_CN');
+test('production HTTP 404s hide model, route and authorization details', function (?string $details) {
+    config([
+        'app.debug' => false,
+        'response.format.error' => ['alias' => $details ?? 'error', 'show' => $details !== null],
+        'response.format.message.alias' => 'msg',
+    ]);
+    app('translator')->addLines(['enums.'.HttpResponse::class.'.'.HttpResponse::HTTP_NOT_FOUND => '未找到'], 'zh_CN');
     Route::get('/model', fn () => throw (new ModelNotFoundException)->setModel('PrivateModel', 987654));
     Route::get('/denied', fn () => AccessResponse::denyAsNotFound('private_policy')->authorize());
-    Route::get('/explicit', fn () => abort(HttpStatus::HTTP_NOT_FOUND->value, 'private_message'));
+    Route::get('/explicit', fn () => abort(HttpResponse::HTTP_NOT_FOUND, 'private_message'));
 
     foreach (['/model', '/private_route', '/denied', '/explicit'] as $url) {
         $response = $this->getJson($url)->assertNotFound()->assertJsonPath('msg', '未找到')
             ->assertDontSee('PrivateModel')->assertDontSee('987654')->assertDontSee('private_');
-        if ($details === false) {
+        if ($details === null) {
             $response->assertJsonMissingPath('error');
         } else {
-            $name = $details === true ? 'error' : $details;
-            expect($response->getData()->$name)->toEqual(new stdClass);
+            expect($response->getData()->$details)->toEqual(new stdClass);
         }
     }
-})->with([false, true, 'details']);
+})->with([null, 'error', 'details']);
 
-test('production HTTP 404s stay private across mappings and status overrides', function (
-    HttpStatus $source,
+test('production HTTP 404s stay private across business code mappings', function (
+    int $source,
     ResponseEnum $mapped,
-    HttpStatus $target,
+    int $target,
     string $message,
-    int|false $override,
 ) {
     config([
         'app.debug' => false,
-        'response.format.error' => 'details',
-        'response.error_code' => $override,
-        'response.exception' => [HttpException::class => $mapped],
+        'response.format.error.alias' => 'details',
+        'response.exceptions' => [$source => $mapped],
     ]);
-    Route::get('/mapped', fn () => abort($source->value, 'private_marker', ['X-Request-Id' => 'abc']));
+    Route::get('/mapped', fn () => abort($source, 'private_marker', ['X-Request-Id' => 'abc']));
 
-    $response = $this->getJson('/mapped')->assertStatus($override ?: $target->value)
+    $response = $this->getJson('/mapped')->assertStatus($target)
         ->assertHeader('X-Request-Id', 'abc')->assertJsonPath('code', $mapped->value)
         ->assertJsonPath('message', $message)->assertDontSee('private_marker');
     expect($response->getData()->details)->toEqual(new stdClass);
 })->with([
-    [HttpStatus::HTTP_NOT_FOUND, ResponseEnum::CLIENT_PARAMETER_ERROR, HttpStatus::HTTP_BAD_REQUEST, '参数错误'],
-    [HttpStatus::HTTP_FORBIDDEN, ResponseEnum::MODEL_NOT_FOUND, HttpStatus::HTTP_NOT_FOUND, '数据未找到'],
-])->with([false, HttpStatus::HTTP_OK->value, HttpStatus::HTTP_INTERNAL_SERVER_ERROR->value]);
+    [HttpResponse::HTTP_NOT_FOUND, ResponseEnum::CLIENT_PARAMETER_ERROR, HttpResponse::HTTP_BAD_REQUEST, '参数错误'],
+    [HttpResponse::HTTP_FORBIDDEN, ResponseEnum::MODEL_NOT_FOUND, HttpResponse::HTTP_NOT_FOUND, '数据未找到'],
+]);
 
-test('cached enum configuration keeps the business code and respects the HTTP override', function () {
+test('cached enum configuration preserves the business code and its HTTP status', function () {
     $cache = tempnam(sys_get_temp_dir(), 'response-enums-');
     $config = [
-        'error_code' => HttpStatus::HTTP_OK->value,
-        'exception' => [RuntimeException::class => ResponseEnum::SYSTEM_ERROR],
+        'exceptions' => [RuntimeException::class => ResponseEnum::SYSTEM_ERROR],
     ];
 
     try {
@@ -609,13 +582,13 @@ test('cached enum configuration keeps the business code and respects the HTTP ov
     }
 
     Route::get('/boom', fn () => throw new RuntimeException('Internal'));
-    $this->getJson('/boom')->assertOk()->assertJsonPath('status', 'fail')
+    $this->getJson('/boom')->assertInternalServerError()->assertJsonPath('status', 'fail')
         ->assertJsonPath('code', 500001)->assertJsonPath('message', '服务器错误');
 });
 
 test('authentication asks the application for the response type only once', function (bool $json, bool $optOut) {
     if ($optOut) {
-        config(['response.exception' => [AuthenticationException::class => false]]);
+        config(['response.exceptions' => [AuthenticationException::class => false]]);
     }
 
     $calls = 0;
@@ -636,8 +609,8 @@ test('authentication asks the application for the response type only once', func
 ]);
 
 test('HTTP exceptions only forward headers applicable to the new JSON body', function () {
-    config(['app.debug' => false, 'response.format.error' => false]);
-    Route::get('/limited', fn () => abort(HttpStatus::HTTP_TOO_MANY_REQUESTS->value, 'Slow', [
+    config(['app.debug' => false, 'response.format.error.show' => false]);
+    Route::get('/limited', fn () => abort(HttpResponse::HTTP_TOO_MANY_REQUESTS, 'Slow', [
         'content-type' => 'text/plain',
         'Content-Length' => '4',
         'Content-Encoding' => 'gzip',
@@ -652,24 +625,44 @@ test('HTTP exceptions only forward headers applicable to the new JSON body', fun
         ->assertHeader('X-Request-Id', 'abc')->assertHeader('Content-Type', 'application/json');
 });
 
+test('invalid exception statuses return a safe 500 response', function (int $status) {
+    config(['app.debug' => false]);
+    Route::get('/invalid', fn () => throw new HttpException($status, 'private_marker'));
+    Route::get('/validation', fn () => throw ValidationException::withMessages(['email' => 'private_marker'])->status($status));
+
+    foreach (['/invalid', '/validation'] as $path) {
+        $this->getJson($path)->assertInternalServerError()
+            ->assertJsonPath('status', 'fail')->assertJsonPath('code', 500)
+            ->assertDontSee('private_marker');
+    }
+})->with([99, 600, 200001]);
+
+test('unmapped 204 and 205 exceptions have no response body', function (int $status) {
+    Route::get('/empty', fn () => abort($status, 'Ignored', ['X-Request-Id' => 'abc']));
+    Route::get('/validation', fn () => throw ValidationException::withMessages(['email' => 'Ignored'])->status($status));
+
+    $this->getJson('/empty')->assertNoContent($status)->assertHeader('X-Request-Id', 'abc');
+    $this->getJson('/validation')->assertNoContent($status);
+})->with([204, 205]);
+
 test('unmapped HTTP redirects keep the status and Location', function () {
-    Route::get('/moved', fn () => abort(HttpStatus::HTTP_TEMPORARY_REDIRECT->value, 'Moved', ['Location' => '/new']));
+    Route::get('/moved', fn () => abort(HttpResponse::HTTP_TEMPORARY_REDIRECT, 'Moved', ['Location' => '/new']));
     $this->getJson('/moved')->assertTemporaryRedirect()->assertHeader('Location', '/new');
 });
 
 test('unmapped HTTP 304 stays empty', function () {
-    Route::get('/fresh', fn () => abort(HttpStatus::HTTP_NOT_MODIFIED->value));
-    $this->getJson('/fresh')->assertNoContent(HttpStatus::HTTP_NOT_MODIFIED->value);
+    Route::get('/fresh', fn () => abort(HttpResponse::HTTP_NOT_MODIFIED));
+    $this->getJson('/fresh')->assertNoContent(HttpResponse::HTTP_NOT_MODIFIED);
 });
 
 test('explicit exception mappings still apply to HTTP redirects', function () {
-    config(['response.exception' => [HttpException::class => ResponseEnum::SYSTEM_ERROR]]);
-    Route::get('/mapped', fn () => abort(HttpStatus::HTTP_FOUND->value, 'Moved', ['Location' => '/other']));
+    config(['response.exceptions' => [HttpException::class => ResponseEnum::SYSTEM_ERROR]]);
+    Route::get('/mapped', fn () => abort(HttpResponse::HTTP_FOUND, 'Moved', ['Location' => '/other']));
     $this->getJson('/mapped')->assertInternalServerError()->assertJsonPath('code', 500001)->assertHeader('Location', '/other');
 });
 
 test('invalid UTF-8 in an HTTP exception keeps its HTTP status', function () {
-    Route::get('/bad', fn () => abort(HttpStatus::HTTP_BAD_REQUEST->value, "Bad\xff"));
+    Route::get('/bad', fn () => abort(HttpResponse::HTTP_BAD_REQUEST, "Bad\xff"));
     $this->getJson('/bad')->assertBadRequest()->assertJsonPath('message', "Bad\u{FFFD}")
         ->assertJsonPath('error.message', "Bad\u{FFFD}");
 });
@@ -683,11 +676,11 @@ test('authentication without a web redirect returns an empty 401', function () {
             return null;
         }
     });
-    $this->get('/auth')->assertNoContent(HttpStatus::HTTP_UNAUTHORIZED->value);
+    $this->get('/auth')->assertNoContent(HttpResponse::HTTP_UNAUTHORIZED);
 });
 
 test('a mapped authentication response never serializes the replaced message', function () {
-    config(['response.exception' => [AuthenticationException::class => ResponseEnum::UNAUTHENTICATED]]);
+    config(['response.exceptions' => [AuthenticationException::class => ResponseEnum::UNAUTHENTICATED]]);
     Route::get('/auth', fn () => throw new AuthenticationException("invalid\xff"));
     $this->getJson('/auth')->assertUnauthorized()->assertJsonPath('code', 401001)->assertJsonPath('message', '请先登录');
 });
@@ -698,9 +691,9 @@ test('bad encoding in validation errors does not turn 422 into 500', function ()
 });
 
 test('an unhandled exception uses the same safe message as a failure with no explicit message', function (bool $translated) {
-    config(['app.debug' => false, 'response.format.error' => false]);
+    config(['app.debug' => false, 'response.format.error.show' => false]);
     if ($translated) {
-        app('translator')->addLines(['enums.'.HttpStatus::class.'.HTTP_INTERNAL_SERVER_ERROR' => '操作失败'], 'zh_CN');
+        app('translator')->addLines(['enums.'.HttpResponse::class.'.'.HttpResponse::HTTP_INTERNAL_SERVER_ERROR => '操作失败'], 'zh_CN');
     }
     Route::get('/boom', fn () => throw new RuntimeException('private details'));
 
@@ -709,9 +702,9 @@ test('an unhandled exception uses the same safe message as a failure with no exp
 })->with([false, true]);
 
 test('a prebuilt response preserves the business code across request types and opt-outs', function (bool $json, bool $optOut) {
-    config(['app.debug' => false, 'response.format.error' => false]);
+    config(['app.debug' => false, 'response.format.error.show' => false]);
     if ($optOut) {
-        config(['response.exception' => [Throwable::class => false]]);
+        config(['response.exceptions' => [500 => false]]);
     }
     Route::get('/failure', fn () => abort(Response::fail('登录失败', ResponseEnum::SERVICE_LOGIN_ERROR)));
 

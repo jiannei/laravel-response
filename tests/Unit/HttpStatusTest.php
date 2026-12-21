@@ -2,60 +2,65 @@
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Lang;
-use Jiannei\Response\Laravel\Contracts\ResponseFormatter;
-use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Support\Facades\Response;
+use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
-use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 enum LoginError: int
 {
-    case Expired = HttpStatus::HTTP_UNAUTHORIZED->value;
+    case Expired = HttpResponse::HTTP_UNAUTHORIZED;
 }
 
-test('HttpStatus mirrors every public HTTP status constant in Symfony', function () {
-    $constants = (new ReflectionClass(SymfonyResponse::class))->getConstants(ReflectionClassConstant::IS_PUBLIC);
-    $expected = array_filter(
-        $constants,
-        fn ($value, $name) => is_int($value) && str_starts_with($name, 'HTTP_'),
-        ARRAY_FILTER_USE_BOTH,
-    );
-    $actual = array_column(HttpStatus::cases(), 'value', 'name');
-    ksort($expected);
-    ksort($actual);
+test('Symfony HTTP constants resolve to the expected response status and business code', function (): void {
+    $constants = (new ReflectionClass(HttpResponse::class))->getConstants(ReflectionClassConstant::IS_PUBLIC);
 
-    expect($actual)->toBe($expected);
+    foreach ($constants as $name => $code) {
+        if (! str_starts_with($name, 'HTTP_')) {
+            continue;
+        }
+
+        $response = Response::localize($code);
+        $expected = $code < 200 || ($code >= 300 && $code < 400) ? HttpResponse::HTTP_OK : $code;
+        expect($response->status())->toBe($expected);
+
+        if (in_array($code, [HttpResponse::HTTP_NO_CONTENT, HttpResponse::HTTP_RESET_CONTENT], true)) {
+            expect($response->getContent())->toBe('');
+        } else {
+            expect($response->getData()->code)->toBe($code);
+        }
+    }
 });
 
-test('defaults and shortcuts pass HTTP enum cases to the formatter', function (string $method, HttpStatus $status) {
-    $this->mock(ResponseFormatter::class)->shouldReceive('make')
+test('defaults and shortcuts pass integer HTTP status codes to the formatter', function (string $method, int $status) {
+    $this->mock(Format::class)->shouldReceive('make')
         ->once()
         ->withArgs(fn ($data, $message, $code) => $code === $status)
-        ->andReturn(new JsonResponse(status: $status->value));
+        ->andReturn(new JsonResponse(status: $status));
 
-    expect(Response::$method()->status())->toBe($status->value);
+    expect(Response::$method()->status())->toBe($status);
 })->with([
-    ['success', HttpStatus::HTTP_OK],
-    ['ok', HttpStatus::HTTP_OK],
-    ['localize', HttpStatus::HTTP_OK],
-    ['fail', HttpStatus::HTTP_INTERNAL_SERVER_ERROR],
-    ['created', HttpStatus::HTTP_CREATED],
-    ['accepted', HttpStatus::HTTP_ACCEPTED],
-    ['errorBadRequest', HttpStatus::HTTP_BAD_REQUEST],
-    ['errorUnauthorized', HttpStatus::HTTP_UNAUTHORIZED],
-    ['errorForbidden', HttpStatus::HTTP_FORBIDDEN],
-    ['errorNotFound', HttpStatus::HTTP_NOT_FOUND],
-    ['errorMethodNotAllowed', HttpStatus::HTTP_METHOD_NOT_ALLOWED],
-    ['errorInternal', HttpStatus::HTTP_INTERNAL_SERVER_ERROR],
+    ['success', HttpResponse::HTTP_OK],
+    ['ok', HttpResponse::HTTP_OK],
+    ['localize', HttpResponse::HTTP_OK],
+    ['fail', HttpResponse::HTTP_INTERNAL_SERVER_ERROR],
+    ['created', HttpResponse::HTTP_CREATED],
+    ['accepted', HttpResponse::HTTP_ACCEPTED],
+    ['errorBadRequest', HttpResponse::HTTP_BAD_REQUEST],
+    ['errorUnauthorized', HttpResponse::HTTP_UNAUTHORIZED],
+    ['errorForbidden', HttpResponse::HTTP_FORBIDDEN],
+    ['errorNotFound', HttpResponse::HTTP_NOT_FOUND],
+    ['errorMethodNotAllowed', HttpResponse::HTTP_METHOD_NOT_ALLOWED],
+    ['errorInternal', HttpResponse::HTTP_INTERNAL_SERVER_ERROR],
 ]);
 
-test('an HTTP enum, its status code and its shortcut use the same translation', function () {
-    $response = Response::fail(code: HttpStatus::HTTP_UNAUTHORIZED);
+test('a Symfony constant, its numeric value and its shortcut use the same translation', function () {
+    $response = Response::fail(code: HttpResponse::HTTP_UNAUTHORIZED);
 
-    expect($response->status())->toBe(HttpStatus::HTTP_UNAUTHORIZED->value)
-        ->and($response->getData()->code)->toBe(HttpStatus::HTTP_UNAUTHORIZED->value)
+    expect($response->status())->toBe(HttpResponse::HTTP_UNAUTHORIZED)
+        ->and($response->getData()->code)->toBe(HttpResponse::HTTP_UNAUTHORIZED)
         ->and($response->getData()->message)->toBe('授权失败')
-        ->and(Response::localize(HttpStatus::HTTP_UNAUTHORIZED->value)->getData()->message)->toBe('授权失败')
+        ->and(Response::localize(401)->getData()->message)->toBe('授权失败')
         ->and(Response::errorUnauthorized()->getData()->message)->toBe('授权失败')
         ->and(Response::fail(code: ResponseEnum::UNAUTHENTICATED)->getData()->message)->toBe('请先登录');
 });
@@ -66,25 +71,25 @@ test('an application enum keeps its own key even when its value is an HTTP statu
     app('translator')->addLines(['enums.'.LoginError::class.'.Expired' => '登录已过期'], 'zh_CN');
 
     expect(Response::fail(code: LoginError::Expired)->getData()->message)->toBe('登录已过期')
-        ->and(Response::fail(code: HttpStatus::HTTP_UNAUTHORIZED)->getData()->message)->toBe('授权失败');
+        ->and(Response::fail(code: HttpResponse::HTTP_UNAUTHORIZED)->getData()->message)->toBe('授权失败');
 });
 
-test('missing enum translations never read legacy numeric keys', function () {
+test('translations ignore numeric keys outside the Symfony response class', function () {
     app('translator')->addLines([
-        'response.'.HttpStatus::HTTP_SERVICE_UNAVAILABLE->value => 'Legacy HTTP',
+        'response.'.HttpResponse::HTTP_SERVICE_UNAVAILABLE => 'Legacy HTTP',
         'response.5030001' => 'Legacy business',
-        'enums.'.HttpStatus::HTTP_SERVICE_UNAVAILABLE->value => 'Numeric HTTP',
+        'enums.'.HttpResponse::HTTP_SERVICE_UNAVAILABLE => 'Numeric HTTP',
         'enums.5030001' => 'Numeric business',
     ], 'zh_CN');
 
-    expect(Response::fail(code: HttpStatus::HTTP_SERVICE_UNAVAILABLE)->getData()->message)->toBe('Service Unavailable')
+    expect(Response::fail(code: HttpResponse::HTTP_SERVICE_UNAVAILABLE)->getData()->message)->toBe('Service Unavailable')
         ->and(Response::fail(code: ResponseEnum::UNAVAILABLE)->getData()->message)->toBe('Service Unavailable');
 });
 
-test('explicit messages and bodyless HTTP enum responses skip translation', function () {
+test('explicit messages and bodyless HTTP responses skip translation', function () {
     Lang::shouldReceive('has')->never();
 
-    expect(Response::fail('Explicit', HttpStatus::HTTP_NOT_FOUND)->getData()->message)->toBe('Explicit')
-        ->and(Response::localize(HttpStatus::HTTP_NO_CONTENT)->getContent())->toBe('')
-        ->and(Response::localize(HttpStatus::HTTP_RESET_CONTENT)->getContent())->toBe('');
+    expect(Response::fail('Explicit', HttpResponse::HTTP_NOT_FOUND)->getData()->message)->toBe('Explicit')
+        ->and(Response::localize(HttpResponse::HTTP_NO_CONTENT)->getContent())->toBe('')
+        ->and(Response::localize(HttpResponse::HTTP_RESET_CONTENT)->getContent())->toBe('');
 });

@@ -10,12 +10,12 @@ use Illuminate\Pagination\CursorPaginator;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Route;
-use Jiannei\Response\Laravel\Enums\HttpStatus;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Tests\Models\User;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 test('the items alias preserves empty list, object and pagination types', function () {
-    config(['response.format.list.data' => 'items']);
+    config(['response.format.data.fields.data.alias' => 'items']);
     expect(Response::ok()->getData()->data)->toEqual(new stdClass)
         ->and(Response::success([])->getData()->data)->toBe([]);
 
@@ -36,7 +36,7 @@ test('the items alias preserves empty list, object and pagination types', functi
 test('custom 204-prefixed codes retain their payload while HTTP 204 stays empty', function () {
     Route::get('/business', fn () => Response::success(['id' => 4], code: 204001));
     Route::get('/empty', fn () => Response::noContent());
-    Route::get('/status', fn () => Response::success(code: HttpStatus::HTTP_NO_CONTENT));
+    Route::get('/status', fn () => Response::success(code: HttpResponse::HTTP_NO_CONTENT));
 
     $this->getJson('/business')->assertOk()->assertJsonPath('code', 204001)
         ->assertJsonPath('status', 'success')->assertJsonPath('data.id', 4);
@@ -59,7 +59,7 @@ test('Laravel handles native JSON:API documents including sparse fieldsets', fun
 })->with([false, true]);
 
 test('hidden data never renders a JSON:API resource', function () {
-    config(['response.format.data' => false]);
+    config(['response.format.data.show' => false]);
     $resource = new JsonApiResource(new User);
     expect(Response::success($resource)->getData(true))->not->toHaveKey('data');
 });
@@ -74,17 +74,17 @@ test('resources can customize the final response once', function () {
         {
             $this->calls++;
             $response->header('X-Code', (string) $response->getData()->code);
-            $response->setStatusCode(HttpStatus::HTTP_ACCEPTED->value);
+            $response->setStatusCode(HttpResponse::HTTP_ACCEPTED);
         }
     };
 
     $response = Response::created($resource, location: '/users/1');
-    expect($response->headers->get('X-Code'))->toBe((string) HttpStatus::HTTP_CREATED->value)
-        ->and($response->status())->toBe(HttpStatus::HTTP_ACCEPTED->value)
+    expect($response->headers->get('X-Code'))->toBe((string) HttpResponse::HTTP_CREATED)
+        ->and($response->status())->toBe(HttpResponse::HTTP_ACCEPTED)
         ->and($response->headers->get('Location'))->toBe('/users/1')
         ->and($resource->calls)->toBe(1);
 
-    config(['response.format.data' => false]);
+    config(['response.format.data.show' => false]);
     expect(Response::success($resource)->headers->has('X-Code'))->toBeFalse()
         ->and($resource->calls)->toBe(1);
 });
@@ -188,11 +188,11 @@ test('hidden collection fields skip item conversion and with independently', fun
         }
     };
 
-    config(['response.format.list.data' => false]);
+    config(['response.format.data.fields.data.show' => false]);
     expect(Response::success($resource)->getData(true)['data']['meta']['custom'])->toBeTrue()
         ->and($resource->itemCalls)->toBe(0);
 
-    config(['response.format.list' => ['meta' => false]]);
+    config(['response.format.data.fields' => ['meta' => ['show' => false]]]);
     expect(Response::success($resource)->getData(true)['data'])->toBe(['data' => [['id' => 1]]])
         ->and($resource->itemCalls)->toBe(1)
         ->and($resource->metaCalls)->toBe(1);
@@ -215,7 +215,7 @@ test('reading pagination metadata never converts hidden Arrayable rows', functio
             return ['from' => $this->resource->firstItem()];
         }
     };
-    config(['response.format.list.data' => false]);
+    config(['response.format.data.fields.data.show' => false]);
 
     $data = Response::success($resource)->getData(true)['data'];
     expect($data)->not->toHaveKey('data')
@@ -238,7 +238,7 @@ test('cursor metadata and query parameters reach the with hook when rows are hid
             return ['next' => $this->resource->nextPageUrl()];
         }
     };
-    config(['response.format.list' => ['data' => false, 'meta' => 'info']]);
+    config(['response.format.data.fields' => ['data' => ['show' => false], 'meta' => ['alias' => 'info']]]);
     $data = Response::success($resource)->getData(true)['data'];
 
     expect($data)->not->toHaveKey('data')
@@ -272,35 +272,35 @@ test('hidden resources do not evaluate JSON encoding options', function () {
             throw new LogicException('Hidden resource options were evaluated.');
         }
     };
-    config(['response.format.data' => false]);
+    config(['response.format.data.show' => false]);
     expect(Response::success($resource)->getData(true))->not->toHaveKey('data');
 });
 
-test('explicit shortcuts set the HTTP status of JSON:API documents', function (string $method, HttpStatus $code, bool $list) {
+test('explicit shortcuts set the HTTP status of JSON:API documents', function (string $method, int $code, bool $list) {
     $user = new User(['name' => 'Example']);
     $user->id = 1;
     $resource = $list ? JsonApiResource::collection([$user]) : new JsonApiResource($user);
     $response = Response::$method($resource, location: '/jobs/1');
 
-    expect($response->status())->toBe($code->value)
+    expect($response->status())->toBe($code)
         ->and($response->getContent())->toBe($resource->toResponse(request())->getContent())
         ->and($response->headers->get('Location'))->toBe('/jobs/1')
         ->and($response->headers->get('Content-Type'))->toBe('application/vnd.api+json');
 })->with([
-    ['created', HttpStatus::HTTP_CREATED],
-    ['accepted', HttpStatus::HTTP_ACCEPTED],
+    ['created', HttpResponse::HTTP_CREATED],
+    ['accepted', HttpResponse::HTTP_ACCEPTED],
 ])->with([false, true]);
 
 test('success keeps the native JSON:API status regardless of the business code', function () {
     $user = new User(['name' => 'Example']);
     $user->id = 1;
     $resource = new JsonApiResource($user);
-    expect(Response::success($resource, code: HttpStatus::HTTP_ACCEPTED)->status())->toBe(HttpStatus::HTTP_OK->value);
+    expect(Response::success($resource, code: HttpResponse::HTTP_ACCEPTED)->status())->toBe(HttpResponse::HTTP_OK);
 });
 
 test('HTTP 205 has an empty response body', function () {
-    Route::get('/reset', fn () => Response::success(['id' => 1], code: HttpStatus::HTTP_RESET_CONTENT));
-    $this->getJson('/reset')->assertNoContent(HttpStatus::HTTP_RESET_CONTENT->value);
+    Route::get('/reset', fn () => Response::success(['id' => 1], code: HttpResponse::HTTP_RESET_CONTENT));
+    $this->getJson('/reset')->assertNoContent(HttpResponse::HTTP_RESET_CONTENT);
 });
 
 test('extended 205 codes retain their business payload under HTTP 200', function () {
@@ -308,7 +308,7 @@ test('extended 205 codes retain their business payload under HTTP 200', function
     $this->getJson('/reset')->assertOk()->assertJsonPath('code', 205001)->assertJsonPath('data.id', 1);
 });
 
-test('bodyless statuses skip all resource and translation work', function (HttpStatus $code) {
+test('bodyless statuses skip all resource and translation work', function (int $code) {
     $resource = new class([]) extends JsonResource
     {
         public function toArray(Request $request): array
@@ -318,7 +318,7 @@ test('bodyless statuses skip all resource and translation work', function (HttpS
     };
 
     $response = Response::success($resource, code: $code);
-    expect($response->status())->toBe($code->value)
+    expect($response->status())->toBe($code)
         ->and($response->getContent())->toBe('')
         ->and(Response::localize($code)->getContent())->toBe('');
-})->with([HttpStatus::HTTP_NO_CONTENT, HttpStatus::HTTP_RESET_CONTENT]);
+})->with([HttpResponse::HTTP_NO_CONTENT, HttpResponse::HTTP_RESET_CONTENT]);
