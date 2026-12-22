@@ -16,19 +16,22 @@ use Illuminate\Support\Facades\Facade as IlluminateFacade;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 /**
- * @method static JsonResponse accepted(mixed $data = null, string $message = '', string $location = '')
- * @method static JsonResponse created(mixed $data = null, string $message = '', string $location = '')
+ * @method static JsonResponse success(mixed $data = null, string $message = '', ?\BackedEnum $code = null, int $httpStatus = HttpResponse::HTTP_OK)
+ * @method static JsonResponse fail(string $message = '', ?\BackedEnum $code = null, array<string, mixed>|object|null $errors = null, int $httpStatus = HttpResponse::HTTP_INTERNAL_SERVER_ERROR)
+ * @method static JsonResponse ok(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse created(mixed $data = null, string $message = '', string $location = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse accepted(mixed $data = null, string $message = '', string $location = '', ?\BackedEnum $code = null)
  * @method static JsonResponse noContent()
- * @method static JsonResponse localize(int|\BackedEnum $code = HttpResponse::HTTP_OK)
- * @method static JsonResponse ok(string $message = '', int|\BackedEnum $code = HttpResponse::HTTP_OK)
- * @method static JsonResponse success(mixed $data = null, string $message = '', int|\BackedEnum $code = HttpResponse::HTTP_OK)
- * @method static JsonResponse errorBadRequest(string $message = '')
- * @method static JsonResponse errorUnauthorized(string $message = '')
- * @method static JsonResponse errorForbidden(string $message = '')
- * @method static JsonResponse errorNotFound(string $message = '')
- * @method static JsonResponse errorMethodNotAllowed(string $message = '')
- * @method static JsonResponse errorInternal(string $message = '')
- * @method static JsonResponse fail(string $message = '', int|\BackedEnum $code = HttpResponse::HTTP_INTERNAL_SERVER_ERROR, array<string, mixed>|object|null $errors = null)
+ * @method static JsonResponse errorBadRequest(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorUnauthorized(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorForbidden(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorNotFound(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorMethodNotAllowed(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorConflict(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorUnprocessableEntity(string $message = '', ?\BackedEnum $code = null, array<string, mixed>|object|null $errors = null)
+ * @method static JsonResponse errorTooManyRequests(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorInternal(string $message = '', ?\BackedEnum $code = null)
+ * @method static JsonResponse errorServiceUnavailable(string $message = '', ?\BackedEnum $code = null)
  *
  * @see \Jiannei\Response\Laravel\Response
  */

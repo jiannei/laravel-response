@@ -32,6 +32,15 @@ test('success', function () {
         ]);
 });
 
+test('success and ok use the supplied enum without changing the default HTTP status', function (string $method): void {
+    $response = Response::$method(code: ResponseEnum::SERVICE_LOGIN_SUCCESS);
+
+    expect($response->status())->toBe(200)
+        ->and($response->getData(true))->toMatchArray(['status' => 'success', 'code' => 200102, 'message' => '登录成功'])
+        ->and(Response::success(code: ResponseEnum::SERVICE_LOGIN_SUCCESS, httpStatus: 200)->getData(true))->toBe($response->getData(true))
+        ->and(Response::$method(code: null)->getData()->code)->toBe(200);
+})->with(['success', 'ok']);
+
 test('accepted', function () {
     $response = Response::accepted();
 
@@ -63,6 +72,26 @@ test('accepted and created set Location only when supplied', function () {
         ->and(Response::created(location: '/created')->headers->get('Location'))->toBe('/created')
         ->and(Response::created()->headers->has('Location'))->toBeFalse();
 });
+
+test('creation shortcuts accept a code after Location without changing the status or data', function (string $method, int $status, ResponseEnum $code, string $message): void {
+    $response = Response::$method(['id' => 1], '', '/items/1', $code);
+    $withoutLocation = Response::$method(message: '0', code: $code);
+
+    expect($response->status())->toBe($status)
+        ->and($response->headers->get('Location'))->toBe('/items/1')
+        ->and($response->getData(true))->toMatchArray([
+            'status' => 'success',
+            'code' => $code->value,
+            'message' => $message,
+            'data' => ['id' => 1],
+        ])
+        ->and($withoutLocation->headers->has('Location'))->toBeFalse()
+        ->and($withoutLocation->getData()->message)->toBe('0')
+        ->and($withoutLocation->getData()->code)->toBe($code->value);
+})->with([
+    'created' => ['created', 201, ResponseEnum::SERVICE_REGISTER_SUCCESS, '注册成功'],
+    'accepted' => ['accepted', 202, ResponseEnum::ZERO, 'Accepted'],
+]);
 
 test('no content', function () {
     $response = Response::noContent();
@@ -207,8 +236,8 @@ test('success alias ok', function () {
         ]);
 });
 
-test('localize', function () {
-    $response = Response::localize(HttpResponse::HTTP_OK);
+test('explicit HTTP 200 uses the same translation and code as the default', function () {
+    $response = Response::success(httpStatus: HttpResponse::HTTP_OK);
 
     expect($response->status())->toEqual(HttpResponse::HTTP_OK)
         ->and($response->getData(true))->toMatchArray([
@@ -220,12 +249,13 @@ test('localize', function () {
         ]);
 });
 
-test('localize and biz code', function () {
-    $response = Response::localize(ResponseEnum::CLIENT_PARAMETER_ERROR);
+test('ok translates the enum even when its value starts with a failure status', function () {
+    config(['response.exceptions' => [400 => ['http_status' => 409, 'code' => ResponseEnum::CLIENT_CREATED_ERROR]]]);
+    $response = Response::ok('', ResponseEnum::CLIENT_PARAMETER_ERROR);
 
-    expect($response->status())->toEqual(HttpResponse::HTTP_BAD_REQUEST)
+    expect($response->status())->toBe(HttpResponse::HTTP_OK)
         ->and($response->getData(true))->toMatchArray([
-            'status' => 'error',
+            'status' => 'success',
             'code' => 400001,
             'message' => '参数错误',
             'data' => [],
@@ -233,15 +263,15 @@ test('localize and biz code', function () {
         ]);
 });
 
-test('success with custom message and code', function () {
-    $response = Response::success(code: ResponseEnum::SERVICE_LOGIN_SUCCESS);
+test('success accepts explicit data, message, business code and HTTP status independently', function () {
+    $response = Response::success(['id' => 1], '0', ResponseEnum::VALIDATION_FAILED, 202);
 
-    expect($response->status())->toEqual(HttpResponse::HTTP_OK)
+    expect($response->status())->toBe(202)
         ->and($response->getData(true))->toMatchArray([
             'status' => 'success',
-            'code' => 200102,
-            'message' => '登录成功',
-            'data' => [],
+            'code' => 422001,
+            'message' => '0',
+            'data' => ['id' => 1],
             'error' => [],
         ]);
 });

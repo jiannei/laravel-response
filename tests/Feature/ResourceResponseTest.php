@@ -11,6 +11,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Route;
 use Jiannei\Response\Laravel\Support\Facades\Response;
+use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 use Jiannei\Response\Laravel\Tests\Models\User;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
@@ -34,9 +35,9 @@ test('the items alias preserves empty list, object and pagination types', functi
 });
 
 test('custom 204-prefixed codes retain their payload while HTTP 204 stays empty', function () {
-    Route::get('/business', fn () => Response::success(['id' => 4], code: 204001));
+    Route::get('/business', fn () => Response::success(['id' => 4], code: ResponseEnum::EXTENDED_NO_CONTENT));
     Route::get('/empty', fn () => Response::noContent());
-    Route::get('/status', fn () => Response::success(code: HttpResponse::HTTP_NO_CONTENT));
+    Route::get('/status', fn () => Response::success(httpStatus: HttpResponse::HTTP_NO_CONTENT));
 
     $this->getJson('/business')->assertOk()->assertJsonPath('code', 204001)
         ->assertJsonPath('status', 'success')->assertJsonPath('data.id', 4);
@@ -49,20 +50,12 @@ test('Laravel handles native JSON:API documents including sparse fieldsets', fun
     $user->id = 1;
     $resource = $collection ? JsonApiResource::collection([$user]) : new JsonApiResource($user);
     Route::get('/native', fn () => $resource);
-    Route::get('/wrapped', fn () => Response::success($resource));
 
-    $expected = $this->getJson('/native?fields[users]=name')->assertOk()->json();
-    $this->getJson('/wrapped?fields[users]=name')->assertOk()
+    $this->getJson('/native?fields[users]=name')->assertOk()
         ->assertHeader('Content-Type', 'application/vnd.api+json')
-        ->assertExactJson($expected)->assertJsonMissingPath('status')
+        ->assertJsonMissingPath('status')
         ->assertDontSee('hidden@example.org');
 })->with([false, true]);
-
-test('hidden data never renders a JSON:API resource', function () {
-    config(['response.format.data.show' => false]);
-    $resource = new JsonApiResource(new User);
-    expect(Response::success($resource)->getData(true))->not->toHaveKey('data');
-});
 
 test('resources can customize the final response once', function () {
     $resource = new class(['id' => 1]) extends JsonResource
@@ -276,39 +269,30 @@ test('hidden resources do not evaluate JSON encoding options', function () {
     expect(Response::success($resource)->getData(true))->not->toHaveKey('data');
 });
 
-test('explicit shortcuts set the HTTP status of JSON:API documents', function (string $method, int $code, bool $list) {
-    $user = new User(['name' => 'Example']);
-    $user->id = 1;
-    $resource = $list ? JsonApiResource::collection([$user]) : new JsonApiResource($user);
-    $response = Response::$method($resource, location: '/jobs/1');
+test('the response envelope rejects JSON:API resources and collections regardless of visibility', function (string $method, bool $collection, bool $show) {
+    config(['response.format.data.show' => $show]);
+    $resource = $collection ? JsonApiResource::collection([new User]) : new JsonApiResource(new User);
 
-    expect($response->status())->toBe($code)
-        ->and($response->getContent())->toBe($resource->toResponse(request())->getContent())
-        ->and($response->headers->get('Location'))->toBe('/jobs/1')
-        ->and($response->headers->get('Content-Type'))->toBe('application/vnd.api+json');
-})->with([
-    ['created', HttpResponse::HTTP_CREATED],
-    ['accepted', HttpResponse::HTTP_ACCEPTED],
-])->with([false, true]);
+    expect(fn () => Response::$method($resource))
+        ->toThrow(InvalidArgumentException::class, 'Return JSON:API resources and collections directly');
+})->with(['success', 'created', 'accepted'])->with([false, true])->with([false, true]);
 
-test('success keeps the native JSON:API status regardless of the business code', function () {
-    $user = new User(['name' => 'Example']);
-    $user->id = 1;
-    $resource = new JsonApiResource($user);
-    expect(Response::success($resource, code: HttpResponse::HTTP_ACCEPTED)->status())->toBe(HttpResponse::HTTP_OK);
-});
+test('bodyless statuses still reject JSON:API resources', function (int $status) {
+    expect(fn () => Response::success(new JsonApiResource(new User), httpStatus: $status))
+        ->toThrow(InvalidArgumentException::class, 'Return JSON:API resources and collections directly');
+})->with([204, 205]);
 
 test('HTTP 205 has an empty response body', function () {
-    Route::get('/reset', fn () => Response::success(['id' => 1], code: HttpResponse::HTTP_RESET_CONTENT));
+    Route::get('/reset', fn () => Response::success(['id' => 1], httpStatus: HttpResponse::HTTP_RESET_CONTENT));
     $this->getJson('/reset')->assertNoContent(HttpResponse::HTTP_RESET_CONTENT);
 });
 
 test('extended 205 codes retain their business payload under HTTP 200', function () {
-    Route::get('/reset', fn () => Response::success(['id' => 1], code: 205001));
+    Route::get('/reset', fn () => Response::success(['id' => 1], code: ResponseEnum::EXTENDED_RESET_CONTENT));
     $this->getJson('/reset')->assertOk()->assertJsonPath('code', 205001)->assertJsonPath('data.id', 1);
 });
 
-test('bodyless statuses skip all resource and translation work', function (int $code) {
+test('bodyless statuses skip all resource and translation work', function (int $httpStatus) {
     $resource = new class([]) extends JsonResource
     {
         public function toArray(Request $request): array
@@ -317,8 +301,7 @@ test('bodyless statuses skip all resource and translation work', function (int $
         }
     };
 
-    $response = Response::success($resource, code: $code);
-    expect($response->status())->toBe($code)
-        ->and($response->getContent())->toBe('')
-        ->and(Response::localize($code)->getContent())->toBe('');
+    $response = Response::success($resource, code: ResponseEnum::ZERO, httpStatus: $httpStatus);
+    expect($response->status())->toBe($httpStatus)
+        ->and($response->getContent())->toBe('');
 })->with([HttpResponse::HTTP_NO_CONTENT, HttpResponse::HTTP_RESET_CONTENT]);

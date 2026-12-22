@@ -22,8 +22,8 @@ use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
-test('make builds the response envelope', function () {
-    $response = (new Format)->make(['name' => 'Jiannei']);
+test('format builds the response envelope', function () {
+    $response = (new Format)->format(httpStatus: 200, data: ['name' => 'Jiannei']);
 
     expect($response->status())->toEqual(HttpResponse::HTTP_OK)
         ->and($response->getData(true))->toMatchArray([
@@ -35,10 +35,10 @@ test('make builds the response envelope', function () {
         ]);
 });
 
-test('make carries the error payload', function () {
+test('format carries the error payload', function () {
     $errors = ['email' => ['The email field is required.']];
 
-    $response = (new Format)->make(message: 'Validation failed', code: HttpResponse::HTTP_UNPROCESSABLE_ENTITY, error: $errors);
+    $response = (new Format)->format(422, message: 'Validation failed', error: $errors);
 
     expect($response->status())->toEqual(HttpResponse::HTTP_UNPROCESSABLE_ENTITY)
         ->and($response->getData(true))->toMatchArray([
@@ -49,8 +49,23 @@ test('make carries the error payload', function () {
         ]);
 });
 
+test('changing exception rules does not change formatter or facade responses', function (): void {
+    $format = new Format;
+    $code = ResponseEnum::CLIENT_PARAMETER_ERROR;
+    $original = $format->format(418, $code);
+
+    expect($original->status())->toBe(418)
+        ->and($original->getData(true))->toMatchArray(['status' => 'error', 'code' => 400001, 'message' => '参数错误']);
+
+    config(['response.exceptions' => [418 => ['http_status' => 409, 'code' => ResponseEnum::CLIENT_CREATED_ERROR]]]);
+    expect($format->format(418, $code)->getContent())->toBe($original->getContent())
+        ->and(Response::fail(code: $code, httpStatus: 418)->getContent())->toBe($original->getContent())
+        ->and($format->format(418)->getData(true))->toMatchArray(['status' => 'error', 'code' => 418, 'message' => "I'm a teapot"])
+        ->and(Response::fail(httpStatus: 418)->getData()->code)->toBe(418);
+});
+
 test('empty error is encoded as an object', function () {
-    $response = (new Format)->make();
+    $response = (new Format)->format(200);
 
     expect($response->getData(true)['error'])->toEqual([])
         ->and($response->getContent())->toContain('"error":{}');
@@ -68,9 +83,9 @@ test('error field is omitted when the error field is hidden', function () {
     ]);
 
     $success = Response::success();
-    $failure = Response::fail('Validation failed', HttpResponse::HTTP_UNPROCESSABLE_ENTITY, [
+    $failure = Response::fail('Validation failed', errors: [
         'email' => ['The email field is required.'],
-    ]);
+    ], httpStatus: HttpResponse::HTTP_UNPROCESSABLE_ENTITY);
 
     expect($success->getData(true))->not->toHaveKey('error')
         ->and($failure->getData(true))->not->toHaveKey('error')
@@ -84,7 +99,7 @@ test('fields can be hidden and aliased', function () {
         'error' => ['show' => false],
     ]]);
 
-    $data = (new Format)->make()->getData(true);
+    $data = (new Format)->format(200)->getData(true);
 
     expect($data)->toMatchArray([
         'code' => HttpResponse::HTTP_OK,
@@ -103,7 +118,7 @@ test('paginator aliases are local to their level', function () {
     ]]);
 
     $paginator = new LengthAwarePaginator([['id' => 1], ['id' => 2]], 2, 15, 1, ['path' => '/']);
-    $data = (new Format)->make($paginator)->getData(true);
+    $data = (new Format)->format(200, data: $paginator)->getData(true);
 
     expect($data)->toHaveKey('payload')
         ->not->toHaveKey('data')
@@ -118,12 +133,12 @@ test('collection aliases leave business fields and input objects intact', functi
     $object = new ArrayObject($row);
 
     foreach ([$row, $object, (object) $row, new JsonResource($row), collect($row)] as $input) {
-        expect($format->make($input)->getData(true)['data'])->toBe($row);
+        expect($format->format(200, data: $input)->getData(true)['data'])->toBe($row);
     }
     expect($object->getArrayCopy())->toBe($row);
 
     $collection = JsonResource::collection([$row])->additional(['source' => 'items']);
-    expect($format->make($collection)->getData(true)['data'])->toBe([
+    expect($format->format(200, data: $collection)->getData(true)['data'])->toBe([
         'list' => [$row],
         'info' => ['source' => 'items'],
     ]);
@@ -135,14 +150,14 @@ test('hidden messages never trigger translation', function () {
     $format = new class extends Format
     {
         #[Override]
-        protected function localizedMessage(int $code): string
+        protected function resolveMessage(?BackedEnum $code, int $httpStatus): string
         {
             throw new LogicException('Hidden messages should not be translated.');
         }
     };
 
-    expect($format->make()->getData(true))->not->toHaveKey('message');
-    expect($format->make(code: ResponseEnum::MODEL_NOT_FOUND)->getData(true))->not->toHaveKey('message');
+    expect($format->format(200)->getData(true))->not->toHaveKey('message');
+    expect($format->format(404, ResponseEnum::MODEL_NOT_FOUND)->getData(true))->not->toHaveKey('message');
 });
 
 test('hidden data and list items never serialize', function () {
@@ -157,11 +172,11 @@ test('hidden data and list items never serialize', function () {
     $format = new Format;
 
     config(['response.format.data' => ['show' => false, 'fields' => ['data' => ['alias' => 'list']]]]);
-    expect($format->make($item)->getData(true))->not->toHaveKey('data')
-        ->and($format->make($page)->getData(true))->not->toHaveKey('data');
+    expect($format->format(200, data: $item)->getData(true))->not->toHaveKey('data')
+        ->and($format->format(200, data: $page)->getData(true))->not->toHaveKey('data');
 
     config(['response.format.data.show' => true, 'response.format.data.fields.data.show' => false]);
-    expect($format->make($page)->getData(true)['data']['meta']['pagination']['count'])->toBe(1);
+    expect($format->format(200, data: $page)->getData(true)['data']['meta']['pagination']['count'])->toBe(1);
 });
 
 test('hidden collection fields skip resource callbacks', function () {
@@ -178,7 +193,7 @@ test('hidden collection fields skip resource callbacks', function () {
         }
     };
     config(['response.format.data.fields' => ['data' => ['show' => false], 'meta' => ['show' => false]]]);
-    expect((new Format)->make($collection)->getData()->data)->toBeInstanceOf(stdClass::class);
+    expect((new Format)->format(200, data: $collection)->getData()->data)->toBeInstanceOf(stdClass::class);
 });
 
 test('plain objects use JSON serialization even if they declare a toArray method', function () {
@@ -212,47 +227,56 @@ test('nested fields can be hidden', function () {
     config(['response.format.data.fields.data.show' => false]);
 
     $paginator = new LengthAwarePaginator([['id' => 1], ['id' => 2]], 2, 15, 1, ['path' => '/']);
-    $data = (new Format)->make($paginator)->getData(true);
+    $data = (new Format)->format(200, data: $paginator)->getData(true);
 
     expect($data['data'])->not->toHaveKey('data')
         ->and($data['data'])->toHaveKey('meta');
 });
 
-test('the formatter derives the HTTP status from the full business code', function (int $code, int $expected, string $type): void {
-    $response = (new Format)->make(code: $code);
+test('format derives the category only from the HTTP status and preserves the exact enum value', function (int $status, ResponseEnum $code, string $type): void {
+    $response = (new Format)->format($status, $code);
 
-    expect($response->status())->toBe($expected)
-        ->and($response->getData(true))->toMatchArray(['code' => $code, 'status' => $type]);
+    expect($response->status())->toBe($status)
+        ->and($response->getData()->code)->toBe($code->value)
+        ->and($response->getData()->status)->toBe($type);
 })->with([
-    [201001, 201, 'success'],
-    [4090101, 409, 'error'],
-    [502001, 502, 'fail'],
+    [200, ResponseEnum::ZERO, 'success'],
+    [201, ResponseEnum::SYSTEM_ERROR, 'success'],
+    [299, ResponseEnum::NEGATIVE, 'success'],
+    [400, ResponseEnum::SERVICE_LOGIN_SUCCESS, 'error'],
+    [499, ResponseEnum::CUSTOM, 'error'],
+    [500, ResponseEnum::VALIDATION_FAILED, 'fail'],
+    [599, ResponseEnum::ZERO, 'fail'],
 ]);
 
-test('business code drives status and localized message', function () {
-    $response = (new Format)->make(code: ResponseEnum::CLIENT_PARAMETER_ERROR);
+test('format accepts a business code, data, message and error in order', function () {
+    $response = (new Format)->format(409, ResponseEnum::CLIENT_PARAMETER_ERROR, ['id' => 1], 'Duplicate', ['email' => 'Taken']);
 
-    expect($response->status())->toEqual(HttpResponse::HTTP_BAD_REQUEST)
+    expect($response->status())->toBe(HttpResponse::HTTP_CONFLICT)
         ->and($response->getData(true))->toMatchArray([
             'status' => 'error',
             'code' => 400001,
-            'message' => '参数错误',
+            'message' => 'Duplicate',
+            'data' => ['id' => 1],
+            'error' => ['email' => 'Taken'],
         ]);
 });
 
-test('non-2xx successful business codes fall back to http 200', function () {
-    $format = new Format;
+test('format rejects HTTP statuses outside 2xx, 4xx and 5xx', function (int $status): void {
+    (new Format)->format($status);
+})->with([-1, 0, 100, 199, 300, 304, 399, 600, 200102, 422001])->throws(InvalidArgumentException::class);
 
-    expect($format->make(code: 100001)->status())->toBe(HttpResponse::HTTP_OK)
-        ->and($format->make(code: 300001)->status())->toBe(HttpResponse::HTTP_OK)
-        ->and($format->make(code: 200102)->status())->toBe(HttpResponse::HTTP_OK)
-        ->and($format->make(code: 422001)->status())->toBe(HttpResponse::HTTP_UNPROCESSABLE_ENTITY);
-});
+test('format skips the entire envelope for bodyless HTTP statuses', function (int $status): void {
+    $response = (new Format)->format($status, ResponseEnum::CUSTOM, ['id' => 1], 'Ignored', ['ignored']);
+
+    expect($response->status())->toBe($status)
+        ->and($response->getContent())->toBe('');
+})->with([204, 205]);
 
 test('pagination count reflects the current page items', function () {
     $paginator = new LengthAwarePaginator([['id' => 16], ['id' => 17]], 40, 15, 2, ['path' => '/']);
 
-    $pagination = (new Format)->make($paginator)->getData(true)['data']['meta']['pagination'];
+    $pagination = (new Format)->format(200, data: $paginator)->getData(true)['data']['meta']['pagination'];
 
     expect($pagination['count'])->toBe(2)
         ->and($pagination['total'])->toBe(40)
@@ -266,31 +290,31 @@ test('HTTP statuses and business enums follow Laravel locale changes on the same
         'enums.'.ResponseEnum::class.'.SERVICE_REGISTER_SUCCESS' => 'Welcome',
     ], 'en');
 
-    expect($format->make()->getData()->message)->toBe('操作成功')
-        ->and($format->make(code: ResponseEnum::SERVICE_REGISTER_SUCCESS)->getData()->message)->toBe('注册成功');
+    expect($format->format(200)->getData()->message)->toBe('操作成功')
+        ->and($format->format(200, ResponseEnum::SERVICE_REGISTER_SUCCESS)->getData()->message)->toBe('注册成功');
 
     app()->setLocale('en');
 
-    expect($format->make()->getData()->message)->toBe('Success')
-        ->and($format->make(code: ResponseEnum::SERVICE_REGISTER_SUCCESS)->getData()->message)->toBe('Welcome');
+    expect($format->format(200)->getData()->message)->toBe('Success')
+        ->and($format->format(200, ResponseEnum::SERVICE_REGISTER_SUCCESS)->getData()->message)->toBe('Welcome');
 });
 
 test('plain objects stay objects in the data field', function () {
-    $response = (new Format)->make((object) ['a' => 1], 'message');
+    $response = (new Format)->format(200, null, (object) ['a' => 1], 'message');
 
     expect($response->getContent())->toContain('"data":{"a":1}');
 });
 
-test('missing translations use the HTTP status resolved from the business code', function (int $code, string $expected) {
+test('missing translations use the explicit HTTP status regardless of the enum value', function (int $status, ?ResponseEnum $code, string $expected): void {
     app()->setLocale('en');
 
-    expect(Response::localize($code)->getData()->message)->toBe($expected);
+    expect((new Format)->format($status, $code)->getData()->message)->toBe($expected);
 })->with([
-    'standard success' => [HttpResponse::HTTP_OK, 'OK'],
-    'extended created' => [201001, 'Created'],
-    'extended no content uses HTTP 200' => [204001, 'OK'],
-    'custom success uses HTTP 200' => [300001, 'OK'],
-    'unknown HTTP status' => [599001, ''],
+    'standard success' => [HttpResponse::HTTP_OK, null, 'OK'],
+    'created' => [201, ResponseEnum::CUSTOM, 'Created'],
+    'extended no content' => [200, ResponseEnum::EXTENDED_NO_CONTENT, 'OK'],
+    'unrelated prefix' => [200, ResponseEnum::UNAVAILABLE, 'OK'],
+    'unknown HTTP status' => [599, ResponseEnum::UNAVAILABLE, ''],
 ]);
 
 test('explicit messages and exact translations take precedence over the HTTP description', function () {
@@ -298,7 +322,7 @@ test('explicit messages and exact translations take precedence over the HTTP des
 
     expect(Response::fail('0')->getData()->message)->toBe('0')
         ->and(Response::fail()->getData()->message)->toBe('操作失败')
-        ->and(Response::fail(code: 500999)->getData()->message)->toBe('Internal Server Error');
+        ->and(Response::fail(code: ResponseEnum::UNAVAILABLE)->getData()->message)->toBe('操作失败');
 });
 
 test('Laravel fallback translations and deliberately empty strings take precedence over HTTP descriptions', function () {
@@ -311,7 +335,7 @@ test('Laravel fallback translations and deliberately empty strings take preceden
 });
 
 test('JSON preserves Unicode and slashes', function () {
-    $response = (new Format)->make(['url' => 'https://example.com/test'], '操作成功');
+    $response = (new Format)->format(200, null, ['url' => 'https://example.com/test'], '操作成功');
 
     expect($response->getContent())->toContain('操作成功', 'https://example.com/test')
         ->and($response->getContent())->not->toContain('\u64cd');
@@ -319,10 +343,16 @@ test('JSON preserves Unicode and slashes', function () {
 
 enum StringResponseCode: string
 {
-    case Valid = '422001';
+    case Numeric = '422001';
     case Padded = '000422001';
     case Invalid = 'INVALID';
     case Overflow = '9999999999999999999999999999';
+}
+
+enum AlternateResponseCode: int
+{
+    case VALIDATION_FAILED = 422001;
+    case MODEL_NOT_FOUND = 404001;
 
     public function description(): string
     {
@@ -333,21 +363,22 @@ enum StringResponseCode: string
 test('enum classes with the same numeric value have independent translations', function () {
     app('translator')->addLines([
         'enums.'.ResponseEnum::class.'.VALIDATION_FAILED' => 'Invalid fields',
-        'enums.'.StringResponseCode::class.'.Valid' => 'Another enum',
+        'enums.'.AlternateResponseCode::class.'.VALIDATION_FAILED' => 'Another enum',
         'enums.'.ResponseEnum::class.'.SERVICE_REGISTER_SUCCESS' => 'Welcome',
     ], 'zh_CN');
 
     $case = ResponseEnum::VALIDATION_FAILED;
-    $failure = Response::fail(code: $case);
+    $failure = Response::fail(code: $case, httpStatus: 422);
+    $alternate = Response::errorUnprocessableEntity(code: AlternateResponseCode::VALIDATION_FAILED);
     $success = Response::success(code: ResponseEnum::SERVICE_REGISTER_SUCCESS);
     expect($failure->status())->toBe(HttpResponse::HTTP_UNPROCESSABLE_ENTITY)
         ->and($failure->getData()->code)->toBe(422001)
         ->and($failure->getData()->message)->toBe('Invalid fields')
-        ->and(Response::localize($case)->getData()->message)->toBe('Invalid fields')
-        ->and(Response::localize($case->value)->getData()->message)->toBe('Unprocessable Content')
+        ->and(Response::errorUnprocessableEntity(code: $case)->getData()->message)->toBe('Invalid fields')
+        ->and(Response::errorUnprocessableEntity()->getData()->message)->toBe('Unprocessable Content')
         ->and(Response::fail('Explicit', $case)->getData()->message)->toBe('Explicit')
-        ->and(Response::fail(code: StringResponseCode::Valid)->getData()->message)->toBe('Another enum')
-        ->and(Response::fail(code: StringResponseCode::Valid)->getData()->code)->toBe(422001)
+        ->and($alternate->getData()->message)->toBe('Another enum')
+        ->and($alternate->getData()->code)->toBe(422001)
         ->and($success->status())->toBe(HttpResponse::HTTP_OK)
         ->and($success->getData()->code)->toBe(200101)
         ->and($success->getData()->message)->toBe('Welcome');
@@ -360,31 +391,35 @@ test('enum translations follow the request language and skip numeric keys on fal
     $translator = app('translator');
     $translator->setFallback('en');
     $translator->addLines(['enums.404001' => 'Numeric'], 'fr');
-    expect(Response::fail(code: $case)->getData()->message)->toBe('Not Found');
+    expect(Response::errorNotFound(code: $case)->getData()->message)->toBe('Not Found');
     $translator->addLines([$key => 'Fallback'], 'en');
-    expect(Response::fail(code: $case)->getData()->message)->toBe('Fallback')
-        ->and(Response::fail(code: 404001)->getData()->message)->toBe('Not Found');
+    expect(Response::errorNotFound(code: $case)->getData()->message)->toBe('Fallback')
+        ->and(Response::errorNotFound(code: AlternateResponseCode::MODEL_NOT_FOUND)->getData()->message)->toBe('Not Found');
     app()->setLocale('zh_CN');
-    expect(Response::localize($case)->getData()->message)->toBe('数据未找到');
+    expect(Response::errorNotFound(code: $case)->getData()->message)->toBe('数据未找到');
     app()->setLocale('en');
-    expect(Response::localize($case)->getData()->message)->toBe('Fallback')
-        ->and(Response::localize(404001)->getData()->message)->toBe('Not Found')
-        ->and(Response::localize(ResponseEnum::UNAVAILABLE)->getData()->message)->toBe('Service Unavailable');
+    expect(Response::errorNotFound(code: $case)->getData()->message)->toBe('Fallback')
+        ->and(Response::errorNotFound(code: AlternateResponseCode::MODEL_NOT_FOUND)->getData()->message)->toBe('Not Found')
+        ->and(Response::errorServiceUnavailable(code: ResponseEnum::UNAVAILABLE)->getData()->message)->toBe('Service Unavailable');
     app()->setLocale('zh_CN');
-    expect(Response::localize($case)->getData()->message)->toBe('数据未找到');
+    expect(Response::errorNotFound(code: $case)->getData()->message)->toBe('数据未找到');
 });
 
 test('enum translations preserve string values and skip non-strings', function (mixed $translation, string $expected) {
     app('translator')->addLines(['enums.'.ResponseEnum::class.'.MODEL_NOT_FOUND' => $translation], 'zh_CN');
 
-    expect(Response::fail(code: ResponseEnum::MODEL_NOT_FOUND)->getData()->message)->toBe($expected);
+    expect(Response::errorNotFound(code: ResponseEnum::MODEL_NOT_FOUND)->getData()->message)->toBe($expected);
 })->with([['', ''], ['0', '0'], [['nested' => 'value'], 'Not Found']]);
 
-test('string enums must represent integer business codes', function () {
-    expect(Format::resolveCode(StringResponseCode::Padded))->toBe([422001, 422, 'error'])
-        ->and(Response::fail(code: StringResponseCode::Valid)->status())->toBe(HttpResponse::HTTP_UNPROCESSABLE_ENTITY)
-        ->and(fn () => Response::fail(code: StringResponseCode::Invalid))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => Response::fail(code: StringResponseCode::Overflow))->toThrow(InvalidArgumentException::class);
+test('string-backed enums are rejected even for numeric strings', function (StringResponseCode $code): void {
+    expect(fn () => (new Format)->format(422, $code))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => Response::fail(code: $code, httpStatus: 422))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => Response::success(code: $code))->toThrow(InvalidArgumentException::class);
+})->with(StringResponseCode::cases());
+
+test('format rejects raw integers in the business code position', function (): void {
+    expect(fn () => (new Format)->format(200, 200))->toThrow(TypeError::class)
+        ->and(fn () => (new Format)->format(422, 422001))->toThrow(TypeError::class);
 });
 
 test('responses preserve scalar values and distinguish empty lists from omitted data', function () {
@@ -453,9 +488,9 @@ test('last page includes only the previous page link', function () {
 test('missing response translations do not trigger application missing-key handlers', function () {
     Lang::handleMissingKeysUsing(fn () => throw new LogicException('Unexpected lookup'));
 
-    expect(Response::fail(code: ResponseEnum::MODEL_NOT_FOUND)->getData()->message)->toBe('数据未找到')
-        ->and(Response::fail(code: ResponseEnum::UNAVAILABLE)->getData()->message)->toBe('Service Unavailable')
-        ->and(Response::fail(code: HttpResponse::HTTP_INTERNAL_SERVER_ERROR)->getData()->message)->toBe('Internal Server Error');
+    expect(Response::errorNotFound(code: ResponseEnum::MODEL_NOT_FOUND)->getData()->message)->toBe('数据未找到')
+        ->and(Response::errorServiceUnavailable(code: ResponseEnum::UNAVAILABLE)->getData()->message)->toBe('Service Unavailable')
+        ->and(Response::fail(httpStatus: HttpResponse::HTTP_INTERNAL_SERVER_ERROR)->getData()->message)->toBe('Internal Server Error');
 });
 
 test('an alias can reuse a hidden field name regardless of configuration order', function () {
@@ -464,7 +499,7 @@ test('an alias can reuse a hidden field name regardless of configuration order',
         'message' => ['show' => false],
     ]]);
 
-    expect((new Format)->make(message: 'hidden')->getData(true))
+    expect((new Format)->format(200, message: 'hidden')->getData(true))
         ->toHaveKey('message', 'success')->not->toHaveKey('status');
 });
 
@@ -474,7 +509,7 @@ test('swapping sibling aliases preserves both original values', function () {
         'status' => ['alias' => 'message'],
     ]]);
 
-    expect((new Format)->make(message: 'ok')->getData(true))
+    expect((new Format)->format(200, message: 'ok')->getData(true))
         ->toHaveKey('status', 'ok')->toHaveKey('message', 'success');
 });
 
@@ -628,14 +663,25 @@ test('empty envelopes and metadata are objects while empty rows remain a list', 
     expect(Response::ok()->getContent())->toBe('{}');
 });
 
-test('named success and failure methods reject incompatible codes', function (string $method, int|BackedEnum $code) {
-    expect(fn () => Response::$method(code: $code))->toThrow(InvalidArgumentException::class);
+test('facade methods reject raw integer codes and string-backed enums', function (string $method, int $integer): void {
+    expect(fn () => Response::$method(code: $integer))->toThrow(TypeError::class)
+        ->and(fn () => Response::$method(code: StringResponseCode::Numeric))->toThrow(InvalidArgumentException::class);
 })->with([
-    ['ok', HttpResponse::HTTP_NOT_FOUND],
-    ['ok', ResponseEnum::SYSTEM_ERROR],
-    ['success', HttpResponse::HTTP_INTERNAL_SERVER_ERROR],
-    ['success', ResponseEnum::VALIDATION_FAILED],
-    ['fail', HttpResponse::HTTP_NO_CONTENT],
-    ['fail', 300001],
-    ['fail', ResponseEnum::SERVICE_LOGIN_SUCCESS],
+    ['success', 200],
+    ['success', 200102],
+    ['ok', 200],
+    ['created', 201],
+    ['accepted', 202],
+    ['fail', 500],
+    ['fail', 422001],
+    ['errorBadRequest', 400],
+    ['errorUnauthorized', 401],
+    ['errorForbidden', 403],
+    ['errorNotFound', 404],
+    ['errorMethodNotAllowed', 405],
+    ['errorConflict', 409],
+    ['errorUnprocessableEntity', 422],
+    ['errorTooManyRequests', 429],
+    ['errorInternal', 500],
+    ['errorServiceUnavailable', 503],
 ]);

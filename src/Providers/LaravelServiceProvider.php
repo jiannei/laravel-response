@@ -27,6 +27,7 @@ class LaravelServiceProvider extends ServiceProvider
         Format::validateConfig();
 
         if (Config::boolean('response.exception_handler', true)) {
+            Handler::validateConfig();
             $this->app->singleton(ExceptionHandler::class, Handler::class);
         }
 

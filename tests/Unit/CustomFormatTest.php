@@ -52,28 +52,37 @@ enum CatalogError: int
     case Missing = HttpResponse::HTTP_NOT_FOUND;
 }
 
-test('custom localization handles integers and HTTP shortcuts without intercepting business enums', function () {
+test('custom localization uses the HTTP status for null codes and delegates enums to the parent', function () {
     $this->app->instance(Format::class, new class extends Format
     {
         #[Override]
-        protected function localizedMessage(int $code): string
+        protected function resolveMessage(?BackedEnum $code, int $httpStatus): string
         {
-            return "custom-{$code}";
+            return $code === null ? "custom-{$httpStatus}" : parent::resolveMessage($code, $httpStatus);
         }
     });
 
     expect(Response::ok()->getData()->msg)->toBe('custom-200')
-        ->and(Response::success(code: 200)->getData()->msg)->toBe('custom-200')
+        ->and(Response::success(httpStatus: 200)->getData()->msg)->toBe('custom-200')
+        ->and(Response::success(httpStatus: 206)->getData()->msg)->toBe('custom-206')
         ->and(Response::created()->getData()->msg)->toBe('custom-201')
         ->and(Response::fail()->getData()->msg)->toBe('custom-500')
         ->and(Response::errorNotFound()->getData()->msg)->toBe('custom-404')
-        ->and(Response::fail(code: 404)->getData()->msg)->toBe('custom-404')
-        ->and(Response::localize(HttpResponse::HTTP_NOT_FOUND)->getData()->msg)->toBe('custom-404')
-        ->and(Response::localize(404001)->getData()->msg)->toBe('custom-404001')
+        ->and(Response::fail(httpStatus: 404)->getData()->msg)->toBe('custom-404')
+        ->and(Response::errorConflict()->getData()->msg)->toBe('custom-409')
         ->and(Response::errorNotFound('0')->getData()->msg)->toBe('0');
     $this->getJson('/missing')->assertNotFound()->assertJsonPath('msg', 'custom-404');
 
-    expect(Response::fail(code: CatalogError::Missing)->getData()->msg)->toBe('Not Found');
+    config(['response.exceptions' => [404 => ['http_status' => 409]]]);
+    $this->getJson('/missing')->assertConflict()->assertJsonPath('code', 409)->assertJsonPath('msg', 'custom-409');
+    expect(Response::errorNotFound()->getData()->msg)->toBe('custom-404')
+        ->and(Response::errorNotFound(code: CatalogError::Missing)->getData()->msg)->toBe('Not Found')
+        ->and(Response::fail(code: CatalogError::Missing)->getData()->msg)->toBe('Internal Server Error');
+
+    app('translator')->addLines(['enums.'.HttpResponse::class.'.404' => '未找到'], 'zh_CN');
+    expect(Response::fail(code: CatalogError::Missing, httpStatus: 404)->getData()->msg)->toBe('未找到');
+
     app('translator')->addLines(['enums.'.CatalogError::class.'.Missing' => '商品不存在'], 'zh_CN');
-    expect(Response::fail(code: CatalogError::Missing)->getData()->msg)->toBe('商品不存在');
+    expect(Response::fail(code: CatalogError::Missing)->getData()->msg)->toBe('商品不存在')
+        ->and(Response::errorNotFound(code: CatalogError::Missing)->getData()->msg)->toBe('商品不存在');
 });

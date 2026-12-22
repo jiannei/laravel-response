@@ -1,35 +1,23 @@
 <?php
 
 return [
-    // Keep the HTTP status derived from the business code, or use 200 or 500 for all failures.
-    'error_code' => false,
+    // Keep the original HTTP status, or send 200 or 500 for all failures without changing the JSON body.
+    'error_http_status' => false,
 
     // Set to false to keep the application's exception handler.
     'exception_handler' => true,
 
-    // Exact exception classes take priority over 4xx/5xx status codes.
-    // Map to an error enum, a 4xx/5xx status, or false for Laravel's default response.
+    // Match the exact exception class first, then the original 4xx or 5xx status.
+    // Each rule sets http_status, an integer-backed enum code, or both.
     'exceptions' => [
-        // \DomainException::class => 409,
-        // 422 => \App\Enums\ResponseEnum::VALIDATION_FAILED,
-        // 403 => false,
+        // \DomainException::class => ['http_status' => 409, 'code' => \App\Enums\ResponseEnum::CONFLICT],
+        // 422 => ['code' => \App\Enums\ResponseEnum::VALIDATION_FAILED],
     ],
 
-    // Set show to false to hide a field without changing its alias.
-    // Visible aliases must be unique at each level.
+    // All fields are visible by default. Only configure fields you want to change.
     'format' => [
-        'status' => ['alias' => 'status', 'show' => true],
-        'code' => ['alias' => 'code', 'show' => true],
-        'message' => ['alias' => 'message', 'show' => true],
-        'data' => [
-            'alias' => 'data',
-            'show' => true,
-            // Only resource collections and paginators use these fields.
-            'fields' => [
-                'data' => ['alias' => 'data', 'show' => true],
-                'meta' => ['alias' => 'meta', 'show' => true],
-            ],
-        ],
-        'error' => ['alias' => 'error', 'show' => true],
+        // 'status' => ['show' => false],
+        // 'message' => ['alias' => 'msg'],
+        // 'data' => ['fields' => ['data' => ['alias' => 'items']]],
     ],
 ];

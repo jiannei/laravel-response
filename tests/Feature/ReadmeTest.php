@@ -3,8 +3,12 @@
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Support\Facades\Response;
-use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
+
+enum ReadmeCode: int
+{
+    case MODEL_NOT_FOUND = -1;
+}
 
 function readmeExamples(string $file, string $language): array
 {
@@ -14,7 +18,8 @@ function readmeExamples(string $file, string $language): array
     return $blocks[1];
 }
 
-test('both READMEs link to existing sections and show the same PHP examples', function () {
+test('both READMEs link to existing sections and show the same inline code and PHP examples', function () {
+    $inline = [];
     $examples = [];
 
     foreach (['README.md', 'README-EN.md'] as $file) {
@@ -27,6 +32,9 @@ test('both READMEs link to existing sections and show the same PHP examples', fu
         preg_match_all('/\]\(#([^)]+)\)/', $markdown, $links);
         $this->assertSame([], array_values(array_diff($links[1], $anchors)), $file);
 
+        preg_match_all('/`([^`\r\n]+)`/', $markdown, $references);
+        $inline[$file] = $references[1];
+
         foreach (readmeExamples($file, 'php') as $php) {
             // Check syntax and compare the code without executing documentation.
             $tokens = PhpToken::tokenize(str_starts_with($php, '<?php') ? $php : "<?php\n".$php, TOKEN_PARSE);
@@ -37,7 +45,8 @@ test('both READMEs link to existing sections and show the same PHP examples', fu
         }
     }
 
-    expect($examples['README.md'])->not->toBeEmpty()->toBe($examples['README-EN.md']);
+    expect($inline['README.md'])->toBe($inline['README-EN.md'])
+        ->and($examples['README.md'])->not->toBeEmpty()->toBe($examples['README-EN.md']);
 });
 
 test('the JSON examples match real responses in both languages', function () {
@@ -48,7 +57,7 @@ test('the JSON examples match real responses in both languages', function () {
     ]));
     $examples = [
         'success' => Response::success(['name' => 'Jiannei']),
-        'failure' => Response::fail('User not found', ResponseEnum::MODEL_NOT_FOUND),
+        'failure' => Response::fail('User not found', ReadmeCode::MODEL_NOT_FOUND, httpStatus: 404),
         'validation' => $this->getJson('/form')->assertUnprocessable(),
     ];
     expect($examples['success']->getStatusCode())->toBe(HttpResponse::HTTP_OK)

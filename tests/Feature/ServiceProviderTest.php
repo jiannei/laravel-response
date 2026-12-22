@@ -18,13 +18,12 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 test('partial host configuration keeps explicit field errors visible in production', function (): void {
     config(['app.debug' => false, 'response' => [
         'format' => ['message' => ['alias' => 'msg']],
-        'exceptions' => [ValidationException::class => false],
     ]]);
     (new LaravelServiceProvider($this->app))->register();
 
-    $failure = Response::fail('Invalid', HttpResponse::HTTP_UNPROCESSABLE_ENTITY, ['email' => ['Invalid']]);
+    $failure = Response::errorUnprocessableEntity('Invalid', errors: ['email' => ['Invalid']]);
 
-    expect(config('response.exceptions.'.ValidationException::class))->toBeFalse()
+    expect(config('response.format'))->toBe(['message' => ['alias' => 'msg']])
         ->and($failure->getData(true))->toHaveKey('msg', 'Invalid')
         ->toHaveKey('error.email', ['Invalid']);
 });
@@ -44,23 +43,27 @@ test('incomplete cached configuration uses defaults for missing options', functi
     'handler only' => [['exception_handler' => true], 'message'],
 ]);
 
-test('the default handler and facade honor a mixed exception map after registration', function (): void {
+test('a mixed exception map applies only to the handler after registration', function (): void {
     config(['response' => ['exceptions' => [
-        404 => ResponseEnum::MODEL_NOT_FOUND,
-        ValidationException::class => ResponseEnum::VALIDATION_FAILED,
+        404 => ['code' => ResponseEnum::MODEL_NOT_FOUND],
+        ValidationException::class => ['code' => ResponseEnum::VALIDATION_FAILED],
     ]]]);
     (new LaravelServiceProvider($this->app))->register();
     Route::get('/form', fn (): never => throw ValidationException::withMessages(['name' => 'Required']));
 
     $this->getJson('/missing')->assertNotFound()->assertJsonPath('code', 404001);
     $this->getJson('/form')->assertUnprocessable()->assertJsonPath('code', 422001);
-    expect(Response::ok('ok')->getData(true)['status'])->toBe('success');
+    expect(Response::errorNotFound()->getData()->code)->toBe(404)
+        ->and(Response::errorUnprocessableEntity()->getData()->code)->toBe(422);
 });
 
 test('disabling exception handling preserves the host binding and response facade', function () {
     $handler = new Handler($this->app);
     $this->app->instance(ExceptionHandler::class, $handler);
-    config(['response' => ['exception_handler' => false]]);
+    config(['response' => [
+        'exception_handler' => false,
+        'exceptions' => ['Optional\\MissingException' => ['http_status' => 409]],
+    ]]);
 
     (new LaravelServiceProvider($this->app))->register();
 
@@ -69,19 +72,25 @@ test('disabling exception handling preserves the host binding and response facad
     $this->getJson('/missing')->assertNotFound()->assertJsonMissingPath('code');
 });
 
+test('disabling exception handling still validates the formatter', function () {
+    config(['response.exception_handler' => false, 'response.error_http_status' => 201]);
+
+    expect(fn () => (new LaravelServiceProvider($this->app))->register())
+        ->toThrow(InvalidArgumentException::class, 'response.error_http_status');
+});
+
 test('an application formatter binding handles both normal responses and exceptions', function () {
     config(['app.debug' => false]);
     $custom = new class extends Format
     {
         #[Override]
-        public function make(
+        public function format(
+            int $httpStatus,
+            ?BackedEnum $code = null,
             mixed $data = null,
             string $message = '',
-            int|BackedEnum $code = HttpResponse::HTTP_OK,
             array|object|null $error = null,
         ): JsonResponse {
-            [, $httpStatus] = self::resolveCode($code);
-
             return new JsonResponse(['custom' => $message, 'error' => $error], $httpStatus);
         }
     };
@@ -129,27 +138,30 @@ test('published field rules support swaps and nested aliases together', function
 enum InvalidExceptionCode: string
 {
     case LITERAL = 'Invalid';
-    case SUCCESS = '201001';
-    case FALLBACK = '300001';
+    case NUMERIC = '422001';
 }
 
-test('an invalid exception mapping does not interrupt registration or change the original status', function (mixed $value): void {
+test('registration rejects invalid exception targets', function (mixed $value): void {
     config(['response.exceptions' => [ValidationException::class => $value]]);
 
-    (new LaravelServiceProvider($this->app))->register();
-    Route::get('/invalid', fn (): never => throw ValidationException::withMessages(['email' => 'Required']));
-
-    $this->getJson('/invalid')->assertUnprocessable()->assertJsonPath('code', 422)->assertJsonPath('error.email.0', 'Required');
+    expect(fn () => (new LaravelServiceProvider($this->app))->register())
+        ->toThrow(InvalidArgumentException::class, 'response.exceptions.'.ValidationException::class);
 })->with([
-    'legacy message' => [['message' => 'Invalid']],
-    'nested enum' => [['code' => ResponseEnum::VALIDATION_FAILED]],
+    'unknown option' => [['http_status' => 422, 'message' => 'Invalid']],
+    'wrong status key' => [['status' => 409]],
+    'false' => [false],
     'empty array' => [[]],
-    'literal string' => ['Invalid'],
-    'literal enum' => [InvalidExceptionCode::LITERAL],
-    'success enum' => [ResponseEnum::SERVICE_LOGIN_SUCCESS],
-    'string success enum' => [InvalidExceptionCode::SUCCESS],
-    'fallback success enum' => [InvalidExceptionCode::FALLBACK],
-    'raw business code' => [422001],
+    'bare enum' => [ResponseEnum::VALIDATION_FAILED],
+    'bare status' => [422],
+    'integer code' => [['code' => 422001]],
+    'literal string enum' => [['code' => InvalidExceptionCode::LITERAL]],
+    'numeric string enum' => [['code' => InvalidExceptionCode::NUMERIC]],
+    'null code' => [['http_status' => 422, 'code' => null]],
+    'null status' => [['http_status' => null, 'code' => ResponseEnum::VALIDATION_FAILED]],
+    'string status' => [['http_status' => '422']],
+    'success status' => [['http_status' => 200]],
+    'redirect status' => [['http_status' => 399]],
+    'invalid status' => [['http_status' => 600, 'code' => ResponseEnum::VALIDATION_FAILED]],
     'null' => [null],
     'true' => [true],
 ]);
@@ -163,27 +175,23 @@ test('invalid runtime status mappings fall back to the original exception status
         ->assertJsonPath('code', HttpResponse::HTTP_UNPROCESSABLE_ENTITY)
         ->assertJsonPath('message', 'Required');
 })->with([
-    'success enum' => [ResponseEnum::SERVICE_LOGIN_SUCCESS],
-    'literal enum' => [InvalidExceptionCode::LITERAL],
-    'raw code' => [HttpResponse::HTTP_OK],
+    'false' => [false],
+    'invalid status' => [['http_status' => HttpResponse::HTTP_OK]],
+    'literal enum' => [['code' => InvalidExceptionCode::LITERAL]],
+    'raw code' => [['code' => 422001]],
 ]);
 
-test('unused or invalid exception settings leave validation responses intact', function (string $key, mixed $value): void {
-    config(["response.{$key}" => $value]);
+test('registration accepts independent status and enum overrides and ignores unrelated host options', function (): void {
+    config(['response.codes' => [], 'response.exceptions' => [
+        ValidationException::class => ['http_status' => 409, 'code' => ResponseEnum::ZERO],
+        400 => ['code' => ResponseEnum::CLIENT_PARAMETER_ERROR],
+        599 => ['http_status' => 503],
+    ]]);
     (new LaravelServiceProvider($this->app))->register();
     Route::get('/form', fn (): never => throw ValidationException::withMessages(['email' => 'Required']));
 
-    $this->getJson('/form')->assertUnprocessable()->assertJsonPath('code', 422);
-})->with([
-    'singular exception key' => ['exception', []],
-    'non-array rules' => ['exceptions', false],
-    'success HTTP status' => ['exceptions.200', ResponseEnum::SYSTEM_ERROR],
-    'invalid HTTP status' => ['exceptions.600', ResponseEnum::SYSTEM_ERROR],
-    'invalid HTTP mapping' => ['exceptions.422', ResponseEnum::SERVICE_REGISTER_SUCCESS],
-    'non-numeric status key' => ['exceptions.4xx', ResponseEnum::CLIENT_PARAMETER_ERROR],
-    'invalid exception type' => ['exceptions.'.stdClass::class, false],
-    'unknown exception type' => ['exceptions.MissingException', ResponseEnum::SYSTEM_ERROR],
-]);
+    $this->getJson('/form')->assertConflict()->assertJsonPath('code', 0)->assertJsonPath('error.email.0', 'Required');
+});
 
 test('invalid response settings are rejected during registration', function (string $key, mixed $value) {
     config(["response.{$key}" => $value]);
@@ -191,9 +199,22 @@ test('invalid response settings are rejected during registration', function (str
     expect(fn () => (new LaravelServiceProvider($this->app))->register())
         ->toThrow(InvalidArgumentException::class, "response.{$key}");
 })->with([
-    'unsupported error_code' => ['error_code', 201],
-    'string error_code' => ['error_code', '200'],
-    'boolean true error_code' => ['error_code', true],
+    'non-array rules' => ['exceptions', false],
+    'false status rule' => ['exceptions.401', false],
+    'success status' => ['exceptions.200', ['http_status' => 400]],
+    'redirect' => ['exceptions.399', ['http_status' => 400]],
+    'invalid HTTP status' => ['exceptions.600', ['http_status' => 500]],
+    'client range' => ['exceptions.4xx', ['code' => ResponseEnum::CLIENT_PARAMETER_ERROR]],
+    'server range' => ['exceptions.5xx', ['http_status' => 500]],
+    'invalid exception type' => ['exceptions.'.stdClass::class, ['http_status' => 500]],
+    'exception interface' => ['exceptions.'.Throwable::class, ['http_status' => 500]],
+    'unknown exception type' => ['exceptions.MissingException', ['http_status' => 500]],
+    'leading namespace separator' => ['exceptions.\\DomainException', ['http_status' => 409]],
+    'incorrect exception case' => ['exceptions.domainexception', ['http_status' => 409]],
+    'unsupported error_http_status' => ['error_http_status', 201],
+    'null error_http_status' => ['error_http_status', null],
+    'string error_http_status' => ['error_http_status', '200'],
+    'boolean true error_http_status' => ['error_http_status', true],
     'invalid handler switch' => ['exception_handler', ['enabled' => false]],
     'invalid format' => ['format', false],
     'legacy list' => ['format.list', ['data' => 'items']],
@@ -237,7 +258,7 @@ test('partial formatting shows public validation messages and hides model detail
     config([
         'app.debug' => false,
         'response.format' => ['message' => ['alias' => 'msg']],
-        'response.exceptions' => [NotFoundHttpException::class => ResponseEnum::MODEL_NOT_FOUND],
+        'response.exceptions' => [NotFoundHttpException::class => ['code' => ResponseEnum::MODEL_NOT_FOUND]],
     ]);
     Route::get('/model', fn () => throw (new ModelNotFoundException)->setModel('PrivateModel', 42));
     Route::get('/validation', fn () => throw ValidationException::withMessages(['email' => 'Required']));
@@ -286,14 +307,14 @@ test('an already resolved formatter honors runtime changes for the facade and ha
     app()->setLocale('en');
     Route::get('/conflict', fn () => abort(HttpResponse::HTTP_CONFLICT));
 
-    $failure = Response::fail(code: HttpResponse::HTTP_CONFLICT, errors: ['private' => 'hidden']);
+    $failure = Response::fail(errors: ['private' => 'hidden'], httpStatus: HttpResponse::HTTP_CONFLICT);
     expect($failure->status())->toBe(HttpResponse::HTTP_CONFLICT)
         ->and($failure->getData(true))->toHaveKey('msg', 'Duplicate')->not->toHaveKey('error');
     $this->getJson('/conflict')->assertConflict()->assertJsonPath('msg', 'Duplicate')->assertJsonMissingPath('error');
 
     config(['response.format' => ['error' => ['alias' => 'details']]]);
     expect(app(Format::class))->toBe($formatter)
-        ->and($formatter->make(code: HttpResponse::HTTP_CONFLICT)->status())->toBe(HttpResponse::HTTP_CONFLICT)
+        ->and($formatter->format(HttpResponse::HTTP_CONFLICT)->status())->toBe(HttpResponse::HTTP_CONFLICT)
         ->and(Response::ok()->getData(true))->toHaveKey('details');
 });
 
@@ -327,7 +348,7 @@ test('unsetting the error flag restores public business errors', function (): vo
 test('unsetting an error flag does not reveal model identifiers', function () {
     config([
         'app.debug' => false, 'response.format.error.show' => false,
-        'response.exceptions' => [NotFoundHttpException::class => ResponseEnum::MODEL_NOT_FOUND],
+        'response.exceptions' => [NotFoundHttpException::class => ['code' => ResponseEnum::MODEL_NOT_FOUND]],
     ]);
     unset(app('config')['response.format.error.show']);
     Route::get('/model', fn () => throw (new ModelNotFoundException)->setModel('InternalModel', 42));
@@ -353,16 +374,16 @@ test('a 403 shortcut keeps its HTTP status with a partial host configuration', f
         ->and($response->getData(true))->not->toHaveKey('code');
 });
 
-test('error_code changes only the HTTP status of formatted exceptions', function (int|false $override): void {
+test('error_http_status changes only the HTTP status of formatted exceptions', function (int|false $override): void {
     config([
         'app.debug' => false,
-        'response.error_code' => $override,
-        'response.exceptions' => [422 => ResponseEnum::VALIDATION_FAILED, 403 => false],
+        'response.error_http_status' => $override,
+        'response.exceptions' => [422 => ['code' => ResponseEnum::VALIDATION_FAILED]],
     ]);
     (new LaravelServiceProvider($this->app))->register();
     Route::get('/form', fn (): never => throw ValidationException::withMessages(['email' => 'Invalid']));
     Route::get('/down', fn () => abort(503, 'private_marker', ['Retry-After' => '30']));
-    Route::get('/native', fn () => abort(403));
+    Route::get('/native', fn (): never => abort(response()->json(['custom' => true], 403)));
 
     $this->getJson('/form')->assertStatus($override ?: 422)
         ->assertJsonPath('status', 'error')->assertJsonPath('code', 422001)
@@ -370,7 +391,7 @@ test('error_code changes only the HTTP status of formatted exceptions', function
     $this->getJson('/down')->assertStatus($override ?: 503)->assertHeader('Retry-After', '30')
         ->assertJsonPath('status', 'fail')->assertJsonPath('code', 503)
         ->assertJsonPath('message', 'Service Unavailable')->assertDontSee('private_marker');
-    $this->getJson('/native')->assertForbidden()->assertJsonMissingPath('code');
+    $this->getJson('/native')->assertForbidden()->assertExactJson(['custom' => true]);
 })->with([false, 200, 500]);
 
 test('the Laravel fallback locale supplies missing status and business translations', function (): void {
@@ -378,7 +399,7 @@ test('the Laravel fallback locale supplies missing status and business translati
     app()->setLocale('fr');
 
     expect(Response::ok()->getData()->message)->toBe('操作成功')
-        ->and(Response::fail(code: ResponseEnum::UNAUTHENTICATED)->getData()->message)->toBe('请先登录');
+        ->and(Response::errorUnauthorized(code: ResponseEnum::UNAUTHENTICATED)->getData()->message)->toBe('请先登录');
 });
 
 test('an unset exception map restores default handling', function () {
@@ -392,18 +413,23 @@ test('runtime type errors fall back without breaking exception rendering', funct
     $this->getJson('/unauthorized')->assertUnauthorized()->assertJsonPath('message', '授权失败');
 })->with([42, new stdClass]);
 
-test('runtime alias conflicts preserve unaffected settings and never overwrite data', function () {
+test('runtime alias conflicts reset only their level without restoring hidden fields', function () {
     config(['response.format' => [
-        'data' => ['alias' => 'code', 'fields' => ['data' => ['alias' => 'meta']]],
+        'data' => ['alias' => 'code', 'fields' => ['data' => ['alias' => 'rows']]],
         'code' => ['alias' => 'same'],
         'status' => ['alias' => 'same'],
         'message' => ['alias' => 'msg'],
+        'error' => ['show' => false],
     ]]);
     $page = new LengthAwarePaginator([42], 1, 15, 1);
     $result = Response::success($page, 'ok')->getData(true);
-    expect($result)->toMatchArray(['status' => 'success', 'code' => HttpResponse::HTTP_OK, 'msg' => 'ok'])
-        ->and($result['data']['data'])->toBe([42])
+    expect($result)->toMatchArray(['status' => 'success', 'code' => HttpResponse::HTTP_OK, 'message' => 'ok'])
+        ->not->toHaveKeys(['msg', 'error'])
+        ->and($result['data']['rows'])->toBe([42])
         ->and($result['data']['meta']['pagination']['total'])->toBe(1);
+
+    config(['response.format' => ['data' => ['alias' => 'payload', 'fields' => ['data' => ['alias' => 'meta']]]]]);
+    expect(Response::success($page)->getData(true)['payload'])->toHaveKey('data', [42])->toHaveKey('meta.pagination.total', 1);
 });
 
 test('invalid runtime field names fall back without enabling hidden fields', function () {
@@ -413,6 +439,6 @@ test('invalid runtime field names fall back without enabling hidden fields', fun
         'message' => ['alias' => 1],
         'error' => ['alias' => '123'],
     ]]);
-    expect(Response::fail('bad', HttpResponse::HTTP_BAD_REQUEST, ['field' => 'email'])->getData(true))
+    expect(Response::fail('bad', errors: ['field' => 'email'], httpStatus: HttpResponse::HTTP_BAD_REQUEST)->getData(true))
         ->toBe(['status' => 'error', 'code' => HttpResponse::HTTP_BAD_REQUEST, 'message' => 'bad', 'error' => ['field' => 'email']]);
 });

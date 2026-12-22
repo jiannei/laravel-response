@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use Jiannei\Response\Laravel\Support\Format;
+use ReflectionClass;
 use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -26,7 +27,7 @@ use Throwable;
 
 class Handler extends LaravelHandler
 {
-    private const BODY_HEADERS = ['Content-Type', 'Content-Length', 'Content-Encoding', 'Transfer-Encoding', 'ETag'];
+    private const BODY_HEADERS = ['Content-Type', 'Content-Length', 'Content-Encoding', 'Transfer-Encoding'];
 
     #[\Override]
     protected function prepareJsonResponse(mixed $request, Throwable $e): JsonResponse
@@ -41,6 +42,9 @@ class Handler extends LaravelHandler
             $headers = new HeaderBag($e->getHeaders());
             foreach (self::BODY_HEADERS as $name) {
                 $headers->remove($name);
+            }
+            if ($status !== Response::HTTP_NOT_MODIFIED) {
+                $headers->remove('ETag');
             }
             $response->withHeaders($headers);
         }
@@ -58,42 +62,87 @@ class Handler extends LaravelHandler
     protected function unauthenticated(mixed $request, AuthenticationException $exception): Response
     {
         if ($this->shouldReturnJson($request, $exception)) {
-            return $this->renderJson($exception, Response::HTTP_UNAUTHORIZED)
-                ?? response()->json(['message' => $exception->getMessage()], Response::HTTP_UNAUTHORIZED);
+            return $this->renderJson($exception, Response::HTTP_UNAUTHORIZED);
         }
 
-        $redirect = $exception->redirectTo($request);
+        // Mirror Laravel's web branch without running the application's JSON callback twice.
+        $redirectTo = $exception->redirectTo($request);
 
-        return $redirect ? redirect()->guest($redirect) : response()->noContent(Response::HTTP_UNAUTHORIZED);
+        return $redirectTo ? redirect()->guest($redirectTo) : response()->noContent(Response::HTTP_UNAUTHORIZED);
     }
 
-    private function renderJson(Throwable $exception, int $status): ?JsonResponse
+    public static function validateConfig(): void
     {
-        $rules = Config::get('response.exceptions');
-        $rules = is_array($rules) ? $rules : [];
-        $rule = $this->exceptionCode($rules[$exception::class] ?? null);
-        if ($status < 100 || $status >= 600) {
-            $status = Response::HTTP_INTERNAL_SERVER_ERROR;
-        } elseif ($rule === null && $status >= 400) {
-            $rule = $this->exceptionCode($rules[$status] ?? null);
-        }
+        foreach (Config::array('response.exceptions', []) as $key => $rule) {
+            if (is_int($key)) {
+                if ($key < 400 || $key >= 600) {
+                    throw new InvalidArgumentException("response.exceptions.{$key} must use a 4xx or 5xx HTTP status.");
+                }
+            } else {
+                $class = class_exists($key) ? new ReflectionClass($key) : null;
+                if (! $class?->isSubclassOf(Throwable::class) || $class->isAbstract() || $class->getName() !== $key) {
+                    throw new InvalidArgumentException("response.exceptions.{$key} must use the exact name of a concrete exception class.");
+                }
+            }
 
-        if ($rule === false) {
+            if (self::rule($rule) === null) {
+                throw new InvalidArgumentException("response.exceptions.{$key} must specify http_status (400–599), code (an integer-backed enum), or both.");
+            }
+        }
+    }
+
+    /**
+     * Ignore invalid runtime overrides rather than throwing while rendering another exception.
+     *
+     * @return array{http_status?: int, code?: BackedEnum}|null
+     */
+    private static function rule(mixed $rule): ?array
+    {
+        if (! is_array($rule) || $rule === [] || array_diff_key($rule, ['http_status' => true, 'code' => true])) {
             return null;
         }
 
-        if ($rule === null && $status < 400) {
-            return match ($status) {
-                Response::HTTP_NO_CONTENT, Response::HTTP_RESET_CONTENT => (new JsonResponse(status: $status))->setContent(''),
-                default => null,
-            };
+        $status = $rule['http_status'] ?? null;
+        if (array_key_exists('http_status', $rule) && (! is_int($status) || $status < 400 || $status >= 600)) {
+            return null;
+        }
+        if (array_key_exists('code', $rule) && (! $rule['code'] instanceof BackedEnum || ! is_int($rule['code']->value))) {
+            return null;
         }
 
+        return $rule;
+    }
+
+    /** @return ($status is int<400, 599> ? JsonResponse : JsonResponse|null) */
+    private function renderJson(Throwable $exception, int $status): ?JsonResponse
+    {
+        if ($status < 100 || $status >= 600) {
+            // A synthetic 500 must not match rules for real server errors.
+            return $this->container->make(Format::class)->format(Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+        if (in_array($status, Format::BODYLESS_STATUSES, true)) {
+            return (new JsonResponse(status: $status))->setContent('');
+        }
+        if ($status === Response::HTTP_NOT_MODIFIED) {
+            return (new JsonResponse)->setNotModified();
+        }
+
+        $rules = Config::get('response.exceptions');
+        $rules = is_array($rules) ? $rules : [];
+        $rule = self::rule($rules[$exception::class] ?? null)
+            ?? ($status >= 400 ? self::rule($rules[$status] ?? null) : null);
+        $target = $rule['http_status'] ?? $status;
+        if ($target < 400) {
+            return null;
+        }
+
+        $code = $rule['code'] ?? null;
         $formatter = $this->container->make(Format::class);
-        $code = $rule ?? $status;
         $debug = Config::get('app.debug');
-        if (! $debug && $this->shouldHideDetails($status, $code)) {
-            return $formatter->make(null, '', $code, null);
+        $private = $status >= 500 || $target >= 500
+            || ($exception instanceof HttpExceptionInterface && ($status === 404 || $target === 404));
+        if (! $debug && $private) {
+            return $formatter->format($target, $code);
         }
 
         $useMessage = $rule === null && Config::get('response.format.message.show') !== false;
@@ -112,30 +161,6 @@ class Handler extends LaravelHandler
             $error = $debug && $showError ? $this->convertExceptionToArray($exception) : null;
         }
 
-        return $formatter->make(null, $message, $code, $error);
-    }
-
-    private function exceptionCode(mixed $rule): int|BackedEnum|false|null
-    {
-        if (is_int($rule)) {
-            return $rule >= 400 && $rule < 600 ? $rule : null;
-        }
-
-        if (! $rule instanceof BackedEnum) {
-            return $rule === false ? false : null;
-        }
-
-        try {
-            return Format::resolveCode($rule)[2] === 'success' ? null : $rule;
-        } catch (InvalidArgumentException) {
-            return null;
-        }
-    }
-
-    private function shouldHideDetails(int $status, int|BackedEnum $code): bool
-    {
-        $mappedStatus = is_int($code) ? $code : Format::resolveCode($code)[1];
-
-        return $status >= 500 || $mappedStatus >= 500;
+        return $formatter->format($target, $code, null, $message, $error);
     }
 }

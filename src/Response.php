@@ -13,8 +13,6 @@ namespace Jiannei\Response\Laravel;
 
 use BackedEnum;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection as JsonApiCollection;
-use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use InvalidArgumentException;
 use Jiannei\Response\Laravel\Support\Format;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
@@ -26,57 +24,55 @@ class Response
     public function success(
         mixed $data = null,
         string $message = '',
-        int|BackedEnum $code = HttpResponse::HTTP_OK,
+        ?BackedEnum $code = null,
+        int $httpStatus = HttpResponse::HTTP_OK,
     ): JsonResponse {
-        if (Format::resolveCode($code)[2] !== 'success') {
-            throw new InvalidArgumentException('success() and ok() require a success business code.');
+        if ($httpStatus < 200 || $httpStatus >= 300) {
+            throw new InvalidArgumentException('success() requires a 2xx HTTP status.');
         }
 
-        return $this->formatter->make($data, $message, $code);
+        return $this->formatter->format($httpStatus, $code, $data, $message);
     }
 
     /** @param array<string, mixed>|object|null $errors */
     public function fail(
         string $message = '',
-        int|BackedEnum $code = HttpResponse::HTTP_INTERNAL_SERVER_ERROR,
+        ?BackedEnum $code = null,
         array|object|null $errors = null,
+        int $httpStatus = HttpResponse::HTTP_INTERNAL_SERVER_ERROR,
     ): JsonResponse {
-        if (Format::resolveCode($code)[2] === 'success') {
-            throw new InvalidArgumentException('fail() requires a 4xx or 5xx business code.');
+        if ($httpStatus < 400 || $httpStatus >= 600) {
+            throw new InvalidArgumentException('fail() requires a 4xx or 5xx HTTP status.');
         }
 
-        return $this->formatter->make(null, $message, $code, $errors);
+        return $this->formatter->format($httpStatus, $code, null, $message, $errors);
     }
 
-    public function ok(string $message = '', int|BackedEnum $code = HttpResponse::HTTP_OK): JsonResponse
+    public function ok(string $message = '', ?BackedEnum $code = null): JsonResponse
     {
         return $this->success(null, $message, $code);
     }
 
-    public function localize(int|BackedEnum $code = HttpResponse::HTTP_OK): JsonResponse
-    {
-        return $this->formatter->make(null, '', $code);
+    public function created(
+        mixed $data = null,
+        string $message = '',
+        string $location = '',
+        ?BackedEnum $code = null,
+    ): JsonResponse {
+        return $this->withLocation($this->success($data, $message, $code, HttpResponse::HTTP_CREATED), $location);
     }
 
-    public function created(mixed $data = null, string $message = '', string $location = ''): JsonResponse
-    {
-        return $this->withLocation($data, $message, HttpResponse::HTTP_CREATED, $location);
+    public function accepted(
+        mixed $data = null,
+        string $message = '',
+        string $location = '',
+        ?BackedEnum $code = null,
+    ): JsonResponse {
+        return $this->withLocation($this->success($data, $message, $code, HttpResponse::HTTP_ACCEPTED), $location);
     }
 
-    public function accepted(mixed $data = null, string $message = '', string $location = ''): JsonResponse
+    private function withLocation(JsonResponse $response, string $location): JsonResponse
     {
-        return $this->withLocation($data, $message, HttpResponse::HTTP_ACCEPTED, $location);
-    }
-
-    private function withLocation(mixed $data, string $message, int $status, string $location): JsonResponse
-    {
-        $response = $this->formatter->make($data, $message, $status);
-
-        // Native JSON:API documents bypass the formatter's business code.
-        if ($data instanceof JsonApiResource || $data instanceof JsonApiCollection) {
-            $response->setStatusCode($status);
-        }
-
         return $location === '' ? $response : $response->header('Location', $location);
     }
 
@@ -85,33 +81,57 @@ class Response
         return (new JsonResponse(status: HttpResponse::HTTP_NO_CONTENT))->setContent('');
     }
 
-    public function errorBadRequest(string $message = ''): JsonResponse
+    public function errorBadRequest(string $message = '', ?BackedEnum $code = null): JsonResponse
     {
-        return $this->fail($message, HttpResponse::HTTP_BAD_REQUEST);
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_BAD_REQUEST);
     }
 
-    public function errorUnauthorized(string $message = ''): JsonResponse
+    public function errorUnauthorized(string $message = '', ?BackedEnum $code = null): JsonResponse
     {
-        return $this->fail($message, HttpResponse::HTTP_UNAUTHORIZED);
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_UNAUTHORIZED);
     }
 
-    public function errorForbidden(string $message = ''): JsonResponse
+    public function errorForbidden(string $message = '', ?BackedEnum $code = null): JsonResponse
     {
-        return $this->fail($message, HttpResponse::HTTP_FORBIDDEN);
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_FORBIDDEN);
     }
 
-    public function errorNotFound(string $message = ''): JsonResponse
+    public function errorNotFound(string $message = '', ?BackedEnum $code = null): JsonResponse
     {
-        return $this->fail($message, HttpResponse::HTTP_NOT_FOUND);
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_NOT_FOUND);
     }
 
-    public function errorMethodNotAllowed(string $message = ''): JsonResponse
+    public function errorMethodNotAllowed(string $message = '', ?BackedEnum $code = null): JsonResponse
     {
-        return $this->fail($message, HttpResponse::HTTP_METHOD_NOT_ALLOWED);
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_METHOD_NOT_ALLOWED);
     }
 
-    public function errorInternal(string $message = ''): JsonResponse
+    public function errorConflict(string $message = '', ?BackedEnum $code = null): JsonResponse
     {
-        return $this->fail($message, HttpResponse::HTTP_INTERNAL_SERVER_ERROR);
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_CONFLICT);
+    }
+
+    /** @param array<string, mixed>|object|null $errors */
+    public function errorUnprocessableEntity(
+        string $message = '',
+        ?BackedEnum $code = null,
+        array|object|null $errors = null,
+    ): JsonResponse {
+        return $this->fail($message, $code, $errors, HttpResponse::HTTP_UNPROCESSABLE_ENTITY);
+    }
+
+    public function errorTooManyRequests(string $message = '', ?BackedEnum $code = null): JsonResponse
+    {
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_TOO_MANY_REQUESTS);
+    }
+
+    public function errorInternal(string $message = '', ?BackedEnum $code = null): JsonResponse
+    {
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_INTERNAL_SERVER_ERROR);
+    }
+
+    public function errorServiceUnavailable(string $message = '', ?BackedEnum $code = null): JsonResponse
+    {
+        return $this->fail($message, $code, httpStatus: HttpResponse::HTTP_SERVICE_UNAVAILABLE);
     }
 }

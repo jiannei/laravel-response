@@ -33,46 +33,53 @@ class Format
 {
     private const JSON_OPTIONS = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
 
-    private const BODYLESS_STATUSES = [HttpResponse::HTTP_NO_CONTENT, HttpResponse::HTTP_RESET_CONTENT];
+    public const BODYLESS_STATUSES = [HttpResponse::HTTP_NO_CONTENT, HttpResponse::HTTP_RESET_CONTENT];
 
     private const ERROR_STATUS_OVERRIDES = [HttpResponse::HTTP_OK, HttpResponse::HTTP_INTERNAL_SERVER_ERROR];
 
     private const DATA_FIELDS = 'response.format.data.fields';
 
     /** @param array<string, mixed>|object|null $error */
-    public function make(
+    public function format(
+        int $httpStatus,
+        ?BackedEnum $code = null,
         mixed $data = null,
         string $message = '',
-        int|BackedEnum $code = HttpResponse::HTTP_OK,
         array|object|null $error = null,
     ): JsonResponse {
-        [$value, $httpCode, $status] = self::resolveCode($code);
-        if (in_array($httpCode, self::BODYLESS_STATUSES, true)) {
-            return (new JsonResponse(status: $httpCode))->setContent('');
+        if ($code !== null && ! is_int($code->value)) {
+            throw new InvalidArgumentException('The business code must be an integer-backed enum.');
         }
+
+        if ($data instanceof JsonApiResource || $data instanceof JsonApiCollection) {
+            throw new InvalidArgumentException('Return JSON:API resources and collections directly from Laravel without wrapping them in Response.');
+        }
+
+        if (in_array($httpStatus, self::BODYLESS_STATUSES, true)) {
+            return (new JsonResponse(status: $httpStatus))->setContent('');
+        }
+
+        $status = match (intdiv($httpStatus, 100)) {
+            2 => 'success',
+            4 => 'error',
+            5 => 'fail',
+            default => throw new InvalidArgumentException('Expected a 2xx, 4xx or 5xx HTTP status.'),
+        };
 
         $resource = $data instanceof JsonResource && Config::get('response.format.data.show') !== false ? $data : null;
 
-        if ($resource instanceof JsonApiResource || $resource instanceof JsonApiCollection) {
-            return $resource->toResponse(request());
-        }
-
         $payload = $this->envelope([
             'status' => $status,
-            'code' => $value,
-            'message' => $message !== '' ? $message : fn () => $this->defaultMessage($code, $httpCode),
+            'code' => $code->value ?? $httpStatus,
+            'message' => $message !== '' ? $message : fn () => $this->resolveMessage($code, $httpStatus),
             'data' => is_object($data) ? fn () => $this->transformObject($data) : ($data ?? (object) []),
             'error' => fn () => $this->serializeValue($error ?: (object) []),
         ]);
 
-        $override = Config::get('response.error_code');
-        if ($status !== 'success' && in_array($override, self::ERROR_STATUS_OVERRIDES, true)) {
-            $httpCode = $override;
-        }
-
+        $override = Config::get('response.error_http_status');
         $response = new JsonResponse(
             $payload,
-            $httpCode,
+            $status !== 'success' && in_array($override, self::ERROR_STATUS_OVERRIDES, true) ? $override : $httpStatus,
             options: self::JSON_OPTIONS | (($resource?->jsonOptions() ?? 0) & JSON_PRESERVE_ZERO_FRACTION),
         );
 
@@ -81,45 +88,12 @@ class Format
         return $response;
     }
 
-    /** @return array{int, int, 'success'|'error'|'fail'} */
-    public static function resolveCode(int|BackedEnum $code): array
+    protected function resolveMessage(?BackedEnum $code, int $httpStatus): string
     {
-        $value = $code instanceof BackedEnum ? $code->value : $code;
-        if (is_string($value)) {
-            $digits = ltrim($value, '0');
-            if (! ctype_digit($value) || ($digits !== '' && (string) (int) $value !== $digits)) {
-                throw new InvalidArgumentException('A business code enum must contain an integer within the PHP integer range.');
-            }
+        $message = $code !== null ? $this->translation('enums.'.$code::class.'.'.$code->name) : null;
 
-            $value = (int) $value;
-        }
-
-        $httpStatus = (int) substr((string) $value, 0, 3);
-        // Extended business codes need a body even when their prefix forbids one.
-        if ($value !== $httpStatus && in_array($httpStatus, self::BODYLESS_STATUSES, true)) {
-            $httpStatus = HttpResponse::HTTP_OK;
-        }
-
-        return match (intdiv($httpStatus, 100)) {
-            2 => [$value, $httpStatus, 'success'],
-            4 => [$value, $httpStatus, 'error'],
-            5 => [$value, $httpStatus, 'fail'],
-            default => [$value, HttpResponse::HTTP_OK, 'success'],
-        };
-    }
-
-    private function defaultMessage(int|BackedEnum $code, int $httpCode): string
-    {
-        $message = is_int($code)
-            ? $this->localizedMessage($code)
-            : $this->translation('enums.'.$code::class.'.'.$code->name);
-
-        return $message ?? HttpResponse::$statusTexts[$httpCode] ?? '';
-    }
-
-    protected function localizedMessage(int $code): ?string
-    {
-        return $code >= 100 && $code < 600 ? $this->translation('enums.'.HttpResponse::class.'.'.$code) : null;
+        return $message ?? $this->translation('enums.'.HttpResponse::class.'.'.$httpStatus)
+            ?? HttpResponse::$statusTexts[$httpStatus] ?? '';
     }
 
     private function translation(string $key): ?string
@@ -212,8 +186,8 @@ class Format
 
     public static function validateConfig(): void
     {
-        if (! in_array(Config::get('response.error_code', false), [false, ...self::ERROR_STATUS_OVERRIDES], true)) {
-            throw new InvalidArgumentException('response.error_code must be false, 200 or 500.');
+        if (! in_array(Config::get('response.error_http_status', false), [false, ...self::ERROR_STATUS_OVERRIDES], true)) {
+            throw new InvalidArgumentException('response.error_http_status must be false, 200 or 500.');
         }
 
         $levels = [
@@ -284,15 +258,15 @@ class Format
             }
         }
 
-        // Restoring a field's original name can cause another collision.
-        while ($duplicates = array_diff_assoc($aliases, array_unique($aliases))) {
+        if ($duplicates = array_diff_assoc($aliases, array_unique($aliases))) {
             if ($path !== null) {
                 throw new InvalidArgumentException("{$path} maps multiple fields to ".reset($duplicates).'.');
             }
 
-            foreach (array_intersect($aliases, $duplicates) as $field => $alias) {
-                $aliases[$field] = $field;
-            }
+            // Reset this level only, without restoring hidden fields.
+            $visible = array_keys($aliases);
+
+            return array_combine($visible, $visible);
         }
 
         return $aliases;

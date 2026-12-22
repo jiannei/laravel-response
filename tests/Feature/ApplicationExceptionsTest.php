@@ -10,13 +10,20 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 enum ApiError: int
 {
     case Unauthenticated = 4010001;
-    case DuplicateEmail = 4090101;
-    case ValidationFailed = 4220001;
+    case InvalidToken = -7;
+    case DuplicateEmail = 0;
+    case ValidationFailed = 42;
+}
+
+enum StringApiError: string
+{
+    case Unauthenticated = '4010002';
 }
 
 beforeEach(function () {
@@ -49,7 +56,7 @@ test('a versioned validation callback overrides the code only for ordinary V1 va
             return null;
         }
 
-        return Response::fail(code: ApiError::ValidationFailed, errors: $e->errors());
+        return Response::errorUnprocessableEntity(code: ApiError::ValidationFailed, errors: $e->errors());
     });
 
     $errors = ['email' => ['Invalid', 'Too long'], 'name' => ['Required']];
@@ -63,7 +70,7 @@ test('a versioned validation callback overrides the code only for ordinary V1 va
         throw $e;
     });
 
-    $v1 = $this->get('/api/v1/form')->assertUnprocessable()->assertJsonPath('code', 4220001)
+    $v1 = $this->get('/api/v1/form')->assertUnprocessable()->assertJsonPath('code', 42)
         ->assertJsonPath('message', 'Validation failed.')->assertJsonPath('error', $errors)
         ->assertJsonMissingPath('data.errors');
     $this->get('/api/form')->assertUnprocessable()->assertJsonPath('code', HttpResponse::HTTP_UNPROCESSABLE_ENTITY)
@@ -76,7 +83,7 @@ test('a versioned validation callback overrides the code only for ordinary V1 va
 test('a versioned authentication callback leaves legacy requests unchanged', function () {
     $exceptions = new Exceptions(app(ExceptionHandler::class));
     $exceptions->render(function (AuthenticationException $e, Request $request) {
-        return $request->is('api/v1', 'api/v1/*') ? Response::fail(code: ApiError::Unauthenticated) : null;
+        return $request->is('api/v1', 'api/v1/*') ? Response::errorUnauthorized(code: ApiError::Unauthenticated) : null;
     });
     Route::get('/api/user', fn () => throw new AuthenticationException);
     Route::get('/api/v1/user', fn () => throw new AuthenticationException);
@@ -87,46 +94,102 @@ test('a versioned authentication callback leaves legacy requests unchanged', fun
 });
 
 test('a 401 status mapping covers both authentication failures and aborts', function (Throwable $exception): void {
-    config(['response.exceptions' => [401 => ApiError::Unauthenticated]]);
+    config(['response.exceptions' => [401 => ['code' => ApiError::Unauthenticated]]]);
     Route::get('/api/private', fn (): never => throw $exception);
 
     $this->get('/api/private', ['Accept' => 'text/html'])
         ->assertUnauthorized()
         ->assertJsonPath('code', 4010001)
+        ->assertJsonPath('message', '授权失败')
         ->assertDontSee('private_marker');
 })->with([
     'authentication' => [new AuthenticationException('private_marker')],
     'HTTP' => [new HttpException(401, 'private_marker')],
 ]);
 
-test('an exception mapping or opt-out wins over its HTTP status rule', function (): void {
-    config([
-        'response.exceptions' => [401 => false, AuthenticationException::class => ApiError::Unauthenticated],
-    ]);
-    Route::get('/api/auth', fn (): never => throw new AuthenticationException);
-    Route::get('/api/abort', fn (): never => abort(401));
-
-    $this->get('/api/auth')->assertUnauthorized()->assertJsonPath('code', 4010001);
-    $this->get('/api/abort')->assertUnauthorized()->assertJsonMissingPath('code');
-
-    config([
-        'response.exceptions' => [AuthenticationException::class => false, 401 => ApiError::Unauthenticated],
-    ]);
-    $this->get('/api/auth')->assertUnauthorized()->assertJsonMissingPath('code');
-});
-
-test('an invalid class rule still allows a matching HTTP status rule', function (): void {
+test('an exact exception mapping wins over its HTTP status rule', function (): void {
     config(['response.exceptions' => [
-        AuthenticationException::class => HttpResponse::HTTP_OK,
-        401 => ApiError::Unauthenticated,
+        401 => ['http_status' => 403, 'code' => ApiError::InvalidToken],
+        AuthenticationException::class => ['code' => ApiError::Unauthenticated],
     ]]);
-    Route::get('/api/auth', fn (): never => throw new AuthenticationException);
+    Route::get('/api/auth', fn (): never => throw new AuthenticationException('Sign in'));
+    Route::get('/api/abort', fn (): never => abort(401, 'Sign in'));
 
     $this->get('/api/auth')->assertUnauthorized()->assertJsonPath('code', 4010001);
+    $this->get('/api/abort')->assertForbidden()->assertJsonPath('code', -7);
 });
+
+test('a status-only class rule uses neither the source nor the target status rule', function (): void {
+    config(['response.exceptions' => [
+        500 => ['http_status' => 503, 'code' => ApiError::InvalidToken],
+        DomainException::class => ['http_status' => 409],
+        409 => ['code' => ApiError::DuplicateEmail],
+    ]]);
+    Route::get('/api/domain', fn (): never => throw new DomainException('private_marker'));
+    Route::get('/api/unexpected', fn (): never => throw new RuntimeException('private_marker'));
+    Route::get('/api/conflict', fn (): never => abort(409));
+
+    $this->get('/api/domain')->assertConflict()->assertJsonPath('status', 'error')
+        ->assertJsonPath('code', 409)->assertJsonPath('message', 'Conflict')->assertDontSee('private_marker');
+    $this->get('/api/unexpected')->assertServiceUnavailable()->assertJsonPath('code', -7)->assertDontSee('private_marker');
+    $this->get('/api/conflict')->assertConflict()->assertJsonPath('code', 0);
+});
+
+test('only exact error statuses match at runtime, not ranges', function (int $status, int $code, string $category, string $message): void {
+    config(['response.exceptions' => [
+        '4xx' => ['http_status' => 409],
+        '5xx' => ['http_status' => 500],
+        400 => ['code' => ApiError::InvalidToken],
+        599 => ['code' => ApiError::InvalidToken],
+    ]]);
+    app('translator')->addLines(['enums.'.ApiError::class.'.InvalidToken' => 'Invalid token.'], 'zh_CN');
+    Route::get('/api/problem', fn (): never => abort($status, 'Original'));
+
+    $this->get('/api/problem')->assertStatus($status)->assertJsonPath('code', $code)
+        ->assertJsonPath('status', $category)->assertJsonPath('message', $message);
+})->with([
+    'first error status' => [400, -7, 'error', 'Invalid token.'],
+    'last error status' => [599, -7, 'fail', 'Invalid token.'],
+    'ignored client range' => [418, 418, 'error', 'Original'],
+    'ignored server range' => [503, 503, 'fail', 'Service Unavailable'],
+]);
+
+test('a validation status rule translates once and HTTP overrides leave its payload intact', function (int|false $override): void {
+    config([
+        'response.error_http_status' => $override,
+        'response.exceptions' => [422 => ['http_status' => 409], 409 => ['code' => ApiError::DuplicateEmail]],
+    ]);
+    app('translator')->addLines(['enums.'.HttpResponse::class.'.409' => 'Conflict detected.'], 'zh_CN');
+    $errors = ['email' => ['Invalid', 'Too long'], 'name' => ['Required']];
+    Route::get('/api/form', fn (): never => throw ValidationException::withMessages($errors));
+
+    $this->get('/api/form')->assertStatus($override ?: 409)->assertJsonPath('status', 'error')
+        ->assertJsonPath('code', 409)->assertJsonPath('message', 'Conflict detected.')->assertJsonPath('error', $errors);
+})->with([false, 200, 500]);
+
+test('an invalid runtime class rule falls back to the original HTTP status rule', function (mixed $rule): void {
+    config(['response.exceptions' => [
+        AuthenticationException::class => $rule,
+        401 => ['code' => ApiError::Unauthenticated],
+    ]]);
+    Route::get('/api/auth', fn (): never => throw new AuthenticationException('private_marker'));
+
+    $this->get('/api/auth')->assertUnauthorized()->assertJsonPath('code', 4010001)->assertDontSee('private_marker');
+})->with([
+    'false' => [false],
+    'bare HTTP status' => [409],
+    'bare enum' => [ApiError::InvalidToken],
+    'empty rule' => [[]],
+    'non-error status' => [['http_status' => 200]],
+    'out-of-range status with a valid code' => [['http_status' => 600, 'code' => ApiError::InvalidToken]],
+    'string status' => [['http_status' => '409']],
+    'integer code' => [['code' => 4010002]],
+    'numeric string enum with a valid status' => [['http_status' => 409, 'code' => StringApiError::Unauthenticated]],
+    'unknown field' => [['http_status' => 409, 'message' => 'Custom']],
+]);
 
 test('a 422 mapping keeps every field message and leaves custom 409 validation intact', function (): void {
-    config(['response.exceptions' => [422 => ApiError::ValidationFailed]]);
+    config(['response.exceptions' => [422 => ['code' => ApiError::ValidationFailed]]]);
     app('translator')->addLines(['enums.'.ApiError::class.'.ValidationFailed' => 'Validation failed.'], 'zh_CN');
     $errors = ['email' => ['Invalid', 'Too long'], 'name' => ['Required']];
     Route::get('/api/form', fn (): never => throw ValidationException::withMessages($errors));
@@ -134,12 +197,13 @@ test('a 422 mapping keeps every field message and leaves custom 409 validation i
 
     $this->get('/api/form')->assertUnprocessable()->assertExactJson([
         'status' => 'error',
-        'code' => 4220001,
+        'code' => 42,
         'message' => 'Validation failed.',
         'data' => [],
         'error' => $errors,
     ]);
-    $this->get('/api/conflict')->assertConflict()->assertJsonPath('code', 409);
+    $this->get('/api/conflict')->assertConflict()->assertJsonPath('code', 409)
+        ->assertJsonPath('message', 'Invalid')->assertJsonPath('error', $errors);
 });
 
 test('validation and explicit failures use the same error field rules', function (array $format): void {
@@ -148,7 +212,7 @@ test('validation and explicit failures use the same error field rules', function
     Route::get('/api/form', fn (): never => throw ValidationException::withMessages($errors));
 
     $this->get('/api/form')->assertUnprocessable()
-        ->assertExactJson(Response::fail('Invalid', 422, $errors)->getData(true));
+        ->assertExactJson(Response::fail('Invalid', errors: $errors, httpStatus: 422)->getData(true));
 })->with([
     'visible errors' => [['error' => ['show' => true]]],
     'hidden data and errors' => [['data' => ['show' => false], 'error' => ['show' => false]]],
@@ -156,20 +220,43 @@ test('validation and explicit failures use the same error field rules', function
     'reused field name' => [['code' => ['alias' => 'error'], 'error' => ['show' => false]]],
 ]);
 
-test('an explicit 409 business code keeps its public payload and is not reported', function (): void {
+test('exception rules do not rewrite responses returned by the facade', function (): void {
+    config(['response.exceptions' => [
+        409 => ['http_status' => 503, 'code' => ApiError::InvalidToken],
+        429 => ['http_status' => 409],
+        500 => ['http_status' => 409],
+        503 => ['http_status' => 429],
+    ]]);
+    Route::get('/api/exception', fn (): never => abort(409));
+    Route::get('/api/success', fn () => Response::success(['id' => 1], '', ApiError::Unauthenticated, 201));
+    Route::get('/api/failure', fn () => Response::fail(code: ApiError::Unauthenticated));
+    Route::get('/api/explicit', fn () => Response::fail(httpStatus: 409));
+    Route::get('/api/conflict', fn () => Response::errorConflict());
+    Route::get('/api/limited', fn () => Response::errorTooManyRequests('Slow down', ApiError::InvalidToken));
+    Route::get('/api/unavailable', fn () => Response::errorServiceUnavailable(code: ApiError::DuplicateEmail));
+
+    $this->get('/api/exception')->assertServiceUnavailable()->assertJsonPath('code', -7);
+    $this->get('/api/success')->assertCreated()->assertJsonPath('status', 'success')->assertJsonPath('code', 4010001);
+    $this->get('/api/failure')->assertInternalServerError()->assertJsonPath('status', 'fail')->assertJsonPath('code', 4010001);
+    $this->get('/api/explicit')->assertConflict()->assertJsonPath('code', 409);
+    $this->get('/api/conflict')->assertConflict()->assertJsonPath('code', 409);
+    $this->get('/api/limited')->assertTooManyRequests()->assertJsonPath('code', -7)->assertJsonPath('message', 'Slow down');
+    $this->get('/api/unavailable')->assertServiceUnavailable()->assertJsonPath('code', 0);
+});
+
+test('an explicit 409 response keeps its public payload and is not reported', function (): void {
     LaravelExceptions::fake();
-    config([
-        'response.exceptions' => [409 => ApiError::ValidationFailed],
-    ]);
+    config(['response.exceptions' => [409 => ['http_status' => 503, 'code' => ApiError::InvalidToken]]]);
     app('translator')->addLines(['enums.'.ApiError::class.'.DuplicateEmail' => 'Already registered.'], 'zh_CN');
     Route::get('/api/signup', fn (): never => abort(Response::fail(
         code: ApiError::DuplicateEmail,
         errors: ['field' => 'email'],
+        httpStatus: HttpResponse::HTTP_CONFLICT,
     )));
 
     $this->get('/api/signup')->assertConflict()->assertExactJson([
         'status' => 'error',
-        'code' => 4090101,
+        'code' => 0,
         'message' => 'Already registered.',
         'data' => [],
         'error' => ['field' => 'email'],
@@ -178,7 +265,7 @@ test('an explicit 409 business code keeps its public payload and is not reported
 });
 
 test('a mapped 401 keeps its challenge and drops headers for the previous body', function (): void {
-    config(['response.exceptions' => [401 => ApiError::Unauthenticated]]);
+    config(['response.exceptions' => [401 => ['code' => ApiError::Unauthenticated]]]);
     Route::get('/api/protected', fn (): never => abort(401, '', ['WWW-Authenticate' => 'Bearer', 'ETag' => 'stale']));
 
     $this->get('/api/protected')->assertUnauthorized()->assertJsonPath('code', 4010001)
@@ -186,20 +273,21 @@ test('a mapped 401 keeps its challenge and drops headers for the previous body',
         ->assertHeaderMissing('ETag');
 });
 
-test('application exceptions can map to client or server errors without exposing their message', function (int|BackedEnum $code, int $status): void {
-    config(['response.exceptions' => [DomainException::class => $code]]);
+test('application exceptions require an explicit status to change HTTP 500 and never expose their message', function (array $rule, int $status, int $code): void {
+    config(['response.exceptions' => [DomainException::class => $rule]]);
     Route::get('/api/domain', fn (): never => throw new DomainException('private_marker'));
 
-    $this->get('/api/domain')->assertStatus($status)->assertJsonPath('code', $code instanceof BackedEnum ? $code->value : $code)->assertDontSee('private_marker');
+    $this->get('/api/domain')->assertStatus($status)->assertJsonPath('code', $code)->assertDontSee('private_marker');
 })->with([
-    [ApiError::DuplicateEmail, 409],
-    [HttpResponse::HTTP_FORBIDDEN, 403],
-    [HttpResponse::HTTP_INTERNAL_SERVER_ERROR, 500],
+    'code only' => [['code' => ApiError::Unauthenticated], 500, 4010001],
+    'status and code' => [['http_status' => 409, 'code' => ApiError::DuplicateEmail], 409, 0],
+    'client status' => [['http_status' => 403], 403, 403],
+    'server status' => [['http_status' => 500], 500, 500],
 ]);
 
 test('Laravel finalizes formatted, native and HTML exception responses', function (): void {
-    config(['response.exceptions' => [403 => false]]);
     $exceptions = new Exceptions(app(ExceptionHandler::class));
+    $exceptions->render(fn (AccessDeniedHttpException $e) => response()->json(['custom' => true], 403));
     $exceptions->respond(function (HttpResponse $response): HttpResponse {
         $response->headers->set('X-Final', 'yes');
 
@@ -208,11 +296,11 @@ test('Laravel finalizes formatted, native and HTML exception responses', functio
     Route::get('/api/auth', fn (): never => throw new AuthenticationException);
     Route::get('/api/form', fn (): never => throw ValidationException::withMessages(['name' => 'Invalid']));
 
-    Route::get('/api/native', fn (): never => abort(403));
+    Route::get('/api/native', fn (): never => throw new AccessDeniedHttpException);
 
     foreach (['api/missing' => 404, 'api/auth' => 401, 'api/form' => 422] as $path => $status) {
         $this->get('/'.$path)->assertStatus($status)->assertJsonPath('code', $status)->assertHeader('X-Final', 'yes');
     }
-    $this->get('/api/native')->assertForbidden()->assertJsonMissingPath('code')->assertHeader('X-Final', 'yes');
+    $this->get('/api/native')->assertForbidden()->assertExactJson(['custom' => true])->assertHeader('X-Final', 'yes');
     $this->get('/web')->assertNotFound()->assertHeader('Content-Type', 'text/html; charset=utf-8')->assertHeader('X-Final', 'yes');
 });
