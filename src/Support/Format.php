@@ -17,7 +17,6 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Jsonable;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
@@ -26,6 +25,7 @@ use Illuminate\Http\Resources\JsonApi\JsonApiResource;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Lang;
 use InvalidArgumentException;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use JsonSerializable;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
@@ -56,7 +56,7 @@ class Format
         }
 
         if (in_array($httpStatus, self::BODYLESS_STATUSES, true)) {
-            return (new JsonResponse(status: $httpStatus))->setContent('');
+            return (new JsonResponse(status: $httpStatus, businessCode: $code))->setContent('');
         }
 
         $status = match (intdiv($httpStatus, 100)) {
@@ -81,6 +81,8 @@ class Format
             $payload,
             $status !== 'success' && in_array($override, self::ERROR_STATUS_OVERRIDES, true) ? $override : $httpStatus,
             options: self::JSON_OPTIONS | (($resource?->jsonOptions() ?? 0) & JSON_PRESERVE_ZERO_FRACTION),
+            originalStatus: $httpStatus,
+            businessCode: $code,
         );
 
         $resource?->withResponse(request(), $response);

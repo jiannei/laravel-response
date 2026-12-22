@@ -20,6 +20,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Jiannei\Response\Laravel\Http\Exceptions\Handler;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
@@ -234,6 +235,21 @@ test('server errors stay private when a class rule changes the HTTP status', fun
     [HttpResponse::HTTP_FORBIDDEN, ResponseEnum::SYSTEM_ERROR, HttpResponse::HTTP_INTERNAL_SERVER_ERROR],
 ]);
 
+test('a 403 mapped to 503 keeps the mapped status and enum when sent as HTTP 200', function (): void {
+    config([
+        'response.exceptions' => [403 => ['http_status' => 503, 'code' => ResponseEnum::UNAVAILABLE]],
+        'response.error_http_status' => 200,
+    ]);
+    Route::get('/mapped', fn (): never => abort(403));
+
+    $response = $this->getJson('/mapped');
+
+    $response->assertOk()->assertJsonPaths(['status' => 'fail', 'code' => 5030001]);
+    expect($response->baseResponse)->toBeInstanceOf(JsonResponse::class)
+        ->and($response->baseResponse->originalStatus)->toBe(503)
+        ->and($response->baseResponse->businessCode)->toBe(ResponseEnum::UNAVAILABLE);
+});
+
 test('a custom formatter receives no protected exception details in production', function (int $status) {
     config(['app.debug' => false, 'response.format.message.show' => false, 'response.format.error.show' => true]);
     $this->mock(Format::class)->shouldReceive('format')
@@ -244,7 +260,7 @@ test('a custom formatter receives no protected exception details in production',
             string $message = '',
             array|object|null $error = null,
         ): bool => $httpStatus === $status && $code === null && $data === null && $message === '' && $error === null)
-        ->andReturn(response()->json(['public' => true], $status));
+        ->andReturn(new JsonResponse(['public' => true], $status));
     Route::get('/down', fn () => abort($status, 'private_marker'));
 
     $this->getJson('/down')->assertStatus($status)->assertExactJson(['public' => true]);
@@ -625,7 +641,10 @@ test('204 and 205 exceptions have no response body even with class rules', funct
 
     foreach ([[], [HttpException::class => ['http_status' => 409], ValidationException::class => ['http_status' => 409]]] as $rules) {
         config(['response.exceptions' => $rules]);
-        $this->getJson('/empty')->assertNoContent($status)->assertHeader('X-Request-Id', 'abc');
+        $response = $this->getJson('/empty')->assertNoContent($status)->assertHeader('X-Request-Id', 'abc');
+        expect($response->baseResponse)->toBeInstanceOf(JsonResponse::class)
+            ->and($response->baseResponse->originalStatus)->toBe($status)
+            ->and($response->baseResponse->businessCode)->toBeNull();
         $this->getJson('/validation')->assertNoContent($status);
     }
 })->with([204, 205]);
@@ -649,7 +668,10 @@ test('HTTP 304 skips message encoding, mappings and failure status overrides', f
     Route::get('/fresh', fn () => abort(304, "invalid\xff", ['ETag' => '"current"']));
     Route::get('/validation', fn () => throw ValidationException::withMessages(['name' => "invalid\xff"])->status(304));
 
-    $this->getJson('/fresh')->assertNoContent(304)->assertHeader('ETag', '"current"');
+    $response = $this->getJson('/fresh')->assertNoContent(304)->assertHeader('ETag', '"current"');
+    expect($response->baseResponse)->toBeInstanceOf(JsonResponse::class)
+        ->and($response->baseResponse->originalStatus)->toBe(304)
+        ->and($response->baseResponse->businessCode)->toBeNull();
     $this->getJson('/validation')->assertNoContent(304);
 });
 

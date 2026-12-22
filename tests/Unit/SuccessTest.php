@@ -10,6 +10,7 @@
  */
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
 use Jiannei\Response\Laravel\Tests\Models\User;
@@ -78,6 +79,8 @@ test('creation shortcuts accept a code after Location without changing the statu
     $withoutLocation = Response::$method(message: '0', code: $code);
 
     expect($response->status())->toBe($status)
+        ->and($response->originalStatus)->toBe($status)
+        ->and($response->businessCode)->toBe($code)
         ->and($response->headers->get('Location'))->toBe('/items/1')
         ->and($response->getData(true))->toMatchArray([
             'status' => 'success',
@@ -96,7 +99,10 @@ test('creation shortcuts accept a code after Location without changing the statu
 test('no content', function () {
     $response = Response::noContent();
 
-    expect($response->status())->toBe(HttpResponse::HTTP_NO_CONTENT)
+    expect($response)->toBeInstanceOf(JsonResponse::class)
+        ->and($response->originalStatus)->toBe(HttpResponse::HTTP_NO_CONTENT)
+        ->and($response->businessCode)->toBeNull()
+        ->and($response->status())->toBe(HttpResponse::HTTP_NO_CONTENT)
         ->and($response->getContent())->toBe('');
 });
 

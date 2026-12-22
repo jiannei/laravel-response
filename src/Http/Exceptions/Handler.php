@@ -14,10 +14,11 @@ namespace Jiannei\Response\Laravel\Http\Exceptions;
 use BackedEnum;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Exceptions\Handler as LaravelHandler;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\JsonResponse as LaravelJsonResponse;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Jiannei\Response\Laravel\Support\Format;
 use ReflectionClass;
 use Symfony\Component\HttpFoundation\HeaderBag;
@@ -30,7 +31,7 @@ class Handler extends LaravelHandler
     private const BODY_HEADERS = ['Content-Type', 'Content-Length', 'Content-Encoding', 'Transfer-Encoding'];
 
     #[\Override]
-    protected function prepareJsonResponse(mixed $request, Throwable $e): JsonResponse
+    protected function prepareJsonResponse(mixed $request, Throwable $e): LaravelJsonResponse
     {
         $status = $e instanceof HttpExceptionInterface ? $e->getStatusCode() : Response::HTTP_INTERNAL_SERVER_ERROR;
         $response = $this->renderJson($e, $status);
@@ -53,7 +54,7 @@ class Handler extends LaravelHandler
     }
 
     #[\Override]
-    protected function invalidJson(mixed $request, ValidationException $exception): JsonResponse
+    protected function invalidJson(mixed $request, ValidationException $exception): LaravelJsonResponse
     {
         return $this->renderJson($exception, $exception->status) ?? parent::invalidJson($request, $exception);
     }
@@ -124,7 +125,7 @@ class Handler extends LaravelHandler
             return (new JsonResponse(status: $status))->setContent('');
         }
         if ($status === Response::HTTP_NOT_MODIFIED) {
-            return (new JsonResponse)->setNotModified();
+            return (new JsonResponse(status: $status))->setNotModified();
         }
 
         $rules = Config::get('response.exceptions');

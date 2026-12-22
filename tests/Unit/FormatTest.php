@@ -17,6 +17,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Lang;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
@@ -33,6 +34,44 @@ test('format builds the response envelope', function () {
             'data' => ['name' => 'Jiannei'],
             'error' => [],
         ]);
+});
+
+test('response metadata keeps the status before override and the optional enum outside the JSON body', function (): void {
+    config(['response.error_http_status' => 200, 'response.format.code.show' => false]);
+
+    $first = Response::fail(code: ResponseEnum::ZERO, httpStatus: 503);
+    $second = Response::fail(httpStatus: 409);
+
+    expect($first)->toBeInstanceOf(JsonResponse::class)
+        ->and($first->status())->toBe(200)
+        ->and($first->originalStatus)->toBe(503)
+        ->and($first->businessCode)->toBe(ResponseEnum::ZERO)
+        ->and($first->getData(true))->toBe(['status' => 'fail', 'message' => 'Service Unavailable', 'data' => [], 'error' => []]);
+    expect($second->originalStatus)->toBe(409)
+        ->and($second->businessCode)->toBeNull();
+    expect(response()->json(['code' => 503]))->not->toBeInstanceOf(JsonResponse::class);
+});
+
+test('cloned responses keep their read-only metadata when the HTTP status changes', function (): void {
+    $response = Response::errorNotFound(code: ResponseEnum::MODEL_NOT_FOUND);
+
+    $copy = clone $response;
+    $copy->setStatusCode(200);
+
+    expect($copy->status())->toBe(200)
+        ->and($copy->originalStatus)->toBe(404)
+        ->and($copy->businessCode)->toBe(ResponseEnum::MODEL_NOT_FOUND);
+    expect(fn () => $copy->originalStatus = 200)->toThrow(Error::class);
+    expect(fn () => $copy->businessCode = null)->toThrow(Error::class);
+});
+
+test('fromJsonString preserves raw JSON and never infers a business code from its fields', function (): void {
+    $response = JsonResponse::fromJsonString('{"code":503}', 202, ['X-Request-Id' => 'abc']);
+
+    expect($response->getContent())->toBe('{"code":503}')
+        ->and($response->headers->get('X-Request-Id'))->toBe('abc')
+        ->and($response->originalStatus)->toBe(202)
+        ->and($response->businessCode)->toBeNull();
 });
 
 test('format carries the error payload', function () {
@@ -269,7 +308,10 @@ test('format rejects HTTP statuses outside 2xx, 4xx and 5xx', function (int $sta
 test('format skips the entire envelope for bodyless HTTP statuses', function (int $status): void {
     $response = (new Format)->format($status, ResponseEnum::CUSTOM, ['id' => 1], 'Ignored', ['ignored']);
 
-    expect($response->status())->toBe($status)
+    expect($response)->toBeInstanceOf(JsonResponse::class)
+        ->and($response->originalStatus)->toBe($status)
+        ->and($response->businessCode)->toBe(ResponseEnum::CUSTOM)
+        ->and($response->status())->toBe($status)
         ->and($response->getContent())->toBe('');
 })->with([204, 205]);
 

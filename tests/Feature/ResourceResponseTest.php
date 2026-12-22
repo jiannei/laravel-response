@@ -74,6 +74,7 @@ test('resources can customize the final response once', function () {
     $response = Response::created($resource, location: '/users/1');
     expect($response->headers->get('X-Code'))->toBe((string) HttpResponse::HTTP_CREATED)
         ->and($response->status())->toBe(HttpResponse::HTTP_ACCEPTED)
+        ->and($response->originalStatus)->toBe(HttpResponse::HTTP_CREATED)
         ->and($response->headers->get('Location'))->toBe('/users/1')
         ->and($resource->calls)->toBe(1);
 

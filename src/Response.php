@@ -12,8 +12,8 @@
 namespace Jiannei\Response\Laravel;
 
 use BackedEnum;
-use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Jiannei\Response\Laravel\Support\Format;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 

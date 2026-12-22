@@ -1,7 +1,7 @@
 <?php
 
-use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Lang;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
 use Jiannei\Response\Laravel\Tests\Enums\ResponseEnum;
@@ -71,10 +71,11 @@ test('defaults and shortcuts pass the HTTP status and optional enum separately t
     $this->mock(Format::class)->shouldReceive('format')
         ->once()
         ->withArgs(fn (int $httpStatus, ?BackedEnum $businessCode = null): bool => $httpStatus === $status && $businessCode === $code)
-        ->andReturn(new JsonResponse(status: $status));
+        ->andReturn(new JsonResponse(status: $status, businessCode: $code));
 
     $response = $code === null ? Response::$method() : Response::$method(code: $code);
-    expect($response->status())->toBe($status);
+    expect($response->status())->toBe($status)
+        ->and($response->businessCode)->toBe($code);
 })->with([
     ['success', HttpResponse::HTTP_OK],
     ['ok', HttpResponse::HTTP_OK],

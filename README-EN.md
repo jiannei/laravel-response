@@ -27,7 +27,7 @@
 - `status` is `success` for 2xx, `error` for 4xx and `fail` for 5xx.
 - `code` is the [business code enum](#custom-business-codes) value or, if omitted, the default or explicitly selected HTTP status. The enum never changes the HTTP status.
 - `message` supports [translations](#localized-messages).
-- The `Response` facade returns a Laravel `JsonResponse`, so you can chain methods such as `header()`.
+- The `Response` facade returns a `Jiannei\Response\Laravel\Http\JsonResponse`, which extends `Illuminate\Http\JsonResponse` and supports chaining methods such as `header()`.
 
 ## Installation
 
@@ -236,6 +236,11 @@ return ['error_http_status' => 200];
 
 Now `Response::errorNotFound()` sends HTTP 200, but the JSON `status` remains `error` and `code` remains `404`. You can also set the option to the integer `500`. It changes only the final HTTP status of failures, not the JSON body or successful responses.
 
+Responses from the `Response` facade and `Format::format()` have two read-only properties that are not part of the JSON body:
+
+- `$response->originalStatus`: the HTTP status after exception mapping but before the `error_http_status` override. Use `$response->getStatusCode()` for the current HTTP status.
+- `$response->businessCode`: the enum case supplied by the caller or exception mapping, or `null` if omitted. It is never inferred from the JSON `code` field.
+
 ### Exception Mapping
 
 `exception_handler` defaults to `true`. The package formats only JSON exception responses. Web requests keep Laravel's default behavior, and application `render()` callbacks and prebuilt responses still work. Set it to `false` to keep your application's exception handler and skip validation of `exceptions`. The package still validates formatter settings and provides the `Response` facade.
@@ -279,6 +284,8 @@ return [
 ### Custom Formatter
 
 To add a request ID or change pagination metadata, extend `Format` and bind your implementation in `AppServiceProvider::register()`. The facade and built-in exception handler share the formatter.
+
+If you only need to change output fields, override `formatFields()` and let the parent handle response metadata. If you override `format()`, you must return a `Jiannei\Response\Laravel\Http\JsonResponse` or a subclass.
 
 ```php
 $this->app->singleton(

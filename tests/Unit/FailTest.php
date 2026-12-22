@@ -131,6 +131,8 @@ test('error_http_status changes only the HTTP status, not the original category,
     $response = Response::fail(code: $code, httpStatus: $status);
 
     expect($response->status())->toBe($override)
+        ->and($response->originalStatus)->toBe($status)
+        ->and($response->businessCode)->toBe($code)
         ->and($response->getContent())->toBe($original->getContent());
 
     config(['response.error_http_status' => false]);

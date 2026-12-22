@@ -11,8 +11,8 @@
 
 namespace Jiannei\Response\Laravel\Support\Facades;
 
-use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Facade as IlluminateFacade;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 /**

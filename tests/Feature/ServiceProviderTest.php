@@ -3,10 +3,10 @@
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Exceptions\Handler;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
+use Jiannei\Response\Laravel\Http\JsonResponse;
 use Jiannei\Response\Laravel\Providers\LaravelServiceProvider;
 use Jiannei\Response\Laravel\Support\Facades\Response;
 use Jiannei\Response\Laravel\Support\Format;
@@ -91,14 +91,17 @@ test('an application formatter binding handles both normal responses and excepti
             string $message = '',
             array|object|null $error = null,
         ): JsonResponse {
-            return new JsonResponse(['custom' => $message, 'error' => $error], $httpStatus);
+            return new JsonResponse(['custom' => $message, 'error' => $error], $httpStatus, businessCode: $code);
         }
     };
     $this->app->instance(Format::class, $custom);
     (new LaravelServiceProvider($this->app))->register();
 
     expect(Response::ok('hello')->getData(true))->toBe(['custom' => 'hello', 'error' => null]);
-    expect(Response::fail('failed')->getData(true))->toBe(['custom' => 'failed', 'error' => null]);
+    $failure = Response::fail('failed', ResponseEnum::SYSTEM_ERROR);
+    expect($failure->getData(true))->toBe(['custom' => 'failed', 'error' => null])
+        ->and($failure->originalStatus)->toBe(HttpResponse::HTTP_INTERNAL_SERVER_ERROR)
+        ->and($failure->businessCode)->toBe(ResponseEnum::SYSTEM_ERROR);
     Route::get('/form', fn (): never => throw ValidationException::withMessages(['name' => 'Required']));
     $this->getJson('/form')->assertUnprocessable()->assertExactJson(['custom' => 'Required', 'error' => ['name' => ['Required']]]);
 

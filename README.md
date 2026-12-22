@@ -27,7 +27,7 @@
 - `status`：2xx 为 `success`，4xx 为 `error`，5xx 为 `fail`。
 - `code` 取[业务码枚举](#自定义业务码)的值，未传枚举时使用默认或显式指定的 HTTP 状态码。枚举不会改变 HTTP 状态码。
 - `message` 支持[多语言消息](#本地化业务码描述)。
-- `Response` 门面返回 Laravel 的 `JsonResponse`，可以继续链式调用 `header()` 等方法。
+- `Response` 门面返回 `Jiannei\Response\Laravel\Http\JsonResponse`，它继承自 `Illuminate\Http\JsonResponse`，支持链式调用 `header()` 等方法。
 
 ## 安装
 
@@ -236,6 +236,11 @@ return ['error_http_status' => 200];
 
 此时 `Response::errorNotFound()` 发送 HTTP 200，但 JSON 中的 `status` 仍是 `error`，`code` 仍是 `404`。也可以设为整数 `500`。该选项只改变失败响应最终发送的 HTTP 状态码，不影响 JSON 内容或成功响应。
 
+`Response` 门面和 `Format::format()` 返回的响应都有以下只读属性，它们不会写入 JSON 响应体：
+
+- `$response->originalStatus`：异常映射之后、`error_http_status` 覆盖之前的 HTTP 状态码。用 `$response->getStatusCode()` 获取当前 HTTP 状态码。
+- `$response->businessCode`：调用方或异常映射指定的业务枚举成员，未指定时为 `null`，不会从 JSON 的 `code` 字段推断。
+
 ### 异常映射
 
 `exception_handler` 默认为 `true`，扩展包只格式化 JSON 异常响应。Web 请求沿用 Laravel 的默认行为，应用的 `render()` 回调和预先构造的响应仍然有效。设为 `false` 时，扩展包保留应用的异常处理器，跳过 `exceptions` 的校验，仍会校验格式化配置并提供 `Response` 门面。
@@ -279,6 +284,8 @@ return [
 ### 自定义格式化器
 
 需要添加请求 ID 或调整分页结构时，可继承 `Format`，在 `AppServiceProvider::register()` 中绑定自定义实现。门面和内置异常处理器共用该格式化器。
+
+仅调整输出字段时，可重写 `formatFields()`，由父类处理响应元数据。若重写 `format()`，必须返回 `Jiannei\Response\Laravel\Http\JsonResponse` 或其子类。
 
 ```php
 $this->app->singleton(
